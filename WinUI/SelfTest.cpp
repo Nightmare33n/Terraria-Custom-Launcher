@@ -16,6 +16,7 @@
 #include "Strings.h"
 #include "ConsoleMirror.h"
 #include "Updater.h"
+#include "Xnb.h"
 #include <algorithm>
 #include <iterator>
 
@@ -1001,4 +1002,27 @@ TEST(update_apply_script_temp) {
     CHECK(slurp(app / L"a.txt") == "version 2", L"no se aplico la actualizacion");
     CHECK(slurp(app / L"TerrariaCustomLauncher.exe") == "exe nuevo", L"no se reemplazo el exe");
     CHECK(slurp(app / L"servidor-personal.txt") == "no tocar", L"borro o cambio un archivo que no venia en la actualizacion");
+}
+
+// ---------------------------------------------------------------- Launcher v1 / Task 6: XNB
+
+TEST(xnb_textures) {
+    fs::path img = terrariaImagesDir();
+    CHECK(fs::exists(img / L"UI" / L"IconCorruption.xnb"), L"no encontre Terraria\\Content\\Images: " + img.wstring());
+    auto icon = loadXnbTexture(img / L"UI" / L"IconCorruption.xnb");
+    CHECK(icon.has_value(), L"no se pudo leer IconCorruption.xnb");
+    if (icon) {
+        CHECK(icon->width >= 16 && icon->width <= 256 && icon->height >= 16 && icon->height <= 256,
+              std::to_wstring(icon->width) + L"x" + std::to_wstring(icon->height));
+        CHECK(icon->rgba.size() == (size_t)icon->width * icon->height * 4, L"tamano de pixeles");
+        size_t opaque = 0;
+        for (size_t i = 3; i < icon->rgba.size(); i += 4) opaque += icon->rgba[i] > 200;
+        CHECK(opaque > icon->rgba.size() / 4 / 4, L"casi todo transparente: decodificacion mala");
+        fs::path png = selfTestTempDir(L"xnb") / L"IconCorruption.png";
+        CHECK(savePng(*icon, png) && fs::file_size(png) > 100, L"no se guardo el PNG");
+    }
+    auto head = loadXnbTexture(img / L"Player_0_0.xnb");  // hoja de sprites del jugador: 40 px de ancho
+    CHECK(head && head->width == 40 && (head->height + 2) % 56 == 0,  // cuadros de 54 px + 2 de separacion
+          head ? std::to_wstring(head->width) + L"x" + std::to_wstring(head->height) : L"no se leyo Player_0_0");
+    CHECK(!loadXnbTexture(selfTestTempDir(L"xnb-bad") / L"no.xnb").has_value(), L"archivo inexistente");
 }
