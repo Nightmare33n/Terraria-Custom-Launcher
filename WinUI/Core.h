@@ -32,6 +32,8 @@ Config loadConfig();
 Config parseConfig(const std::string& text);
 std::string serializeConfig(const Config& c);
 void saveConfig(const Config& c);
+// Lee, cambia solo lo que toca y guarda (no pisa ajustes que otra parte de la app cambio).
+void updateConfig(const std::function<void(Config&)>& change);
 fs::path configPath();
 
 fs::path worldsDir();
@@ -84,6 +86,7 @@ public:
     const fs::path& logFile() const { return logFile_; }
     // Procesos del servidor que siguen vivos (p. ej. submundos de SubworldLibrary).
     DWORD leftoverProcesses() const;
+    DWORD pid() const { return pid_; }
     bool send(const std::wstring& command);  // bloquea ~100 ms: llamar fuera del hilo de la interfaz
     bool waitExit(DWORD ms);
     void kill();

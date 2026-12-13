@@ -877,7 +877,7 @@ TEST(console_classify) {
     }
 }
 
-TEST(console_mirror_live) {
+TEST(server_console_mirror_live) {
     std::wstring err;
     auto r = importPack(makeTestPack(L"ZZPrueba Espejo", L"2026.10.3.1"), ExistingAction::Replace, nullptr, &err);
     CHECK(r.has_value(), L"importPack: " + err);
@@ -1119,4 +1119,42 @@ TEST(art_player_portrait) {
     CHECK(png && fs::exists(*png), L"no se guardo");
     p.skinVariant = 99;  // variante inexistente: no debe romper
     CHECK(!renderPlayerPortrait(p, 3) || true, L"");
+}
+
+// ---------------------------------------------------------------- Revision final
+
+TEST(fix_chat_not_join) {
+    std::wstring line = L"<Eve> Bob has joined.";
+    LineKind k = classifyLine(line);
+    CHECK(k == LineKind::Chat, L"un chat que imita una entrada debe ser Chat");
+    auto p = playerFromLine(line, k);
+    CHECK(p && *p == L"Eve", L"el jugador es quien escribio");
+    CHECK(classifyLine(L"<Eve> Bob has left.") == LineKind::Chat, L"salida falsa por chat");
+}
+
+TEST(fix_update_config_keeps_other_keys) {
+    Config before = loadConfig();
+    Config c = before;
+    c.checkUpdates = false;
+    c.theme = L"oled";
+    saveConfig(c);
+    updateConfig([](Config& x) { x.port = 7799; });
+    Config after = loadConfig();
+    CHECK(after.port == 7799, L"no guardo el cambio");
+    CHECK(!after.checkUpdates && after.theme == L"oled", L"piso ajustes que no le tocaban");
+    saveConfig(before);  // dejar la configuracion de pruebas como estaba
+}
+
+TEST(fix_xnb_malformed_frames) {
+    // Cabecera XNB comprimida con un cuadro de 0xFFFF bytes (XNA nunca usa > 0x8000) y basura.
+    fs::path f = selfTestTempDir(L"xnb-malformed") / L"malo.xnb";
+    std::vector<uint8_t> d = {'X', 'N', 'B', 'w', 5, 0x80, 0, 0, 0, 0, 0xFF, 0xFF, 0x00, 0x00};
+    for (int b = 0; b < 3; b++) {
+        d.insert(d.end(), {0xFF, 0x9C, 0x40, 0x00, 0x20});  // cuadro 40000, bloque 32
+        for (int i = 0; i < 32; i++) d.push_back((uint8_t)(i * 37 + b));
+    }
+    uint32_t total = (uint32_t)d.size();
+    memcpy(&d[6], &total, 4);
+    std::ofstream(f, std::ios::binary).write((const char*)d.data(), d.size());
+    CHECK(!loadXnbTexture(f).has_value(), L"acepto un XNB malformado");
 }

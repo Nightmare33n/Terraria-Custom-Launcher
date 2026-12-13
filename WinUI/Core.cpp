@@ -122,6 +122,12 @@ std::string serializeConfig(const Config& c) {
 
 void saveConfig(const Config& c) { writeFile(configPath(), serializeConfig(c)); }
 
+void updateConfig(const std::function<void(Config&)>& change) {
+    Config c = loadConfig();
+    change(c);
+    saveConfig(c);
+}
+
 Config parseConfig(const std::string& text) {
     Config c;
     bool sawConnection = false;
@@ -226,7 +232,7 @@ bool backupWorld(const fs::path& world, int keep) {
         if (!fs::exists(src, ec)) continue;
         fs::copy_file(src, dest / src.filename(), fs::copy_options::overwrite_existing, ec);
         if (ec) {
-            logInfo(tr("lg.copyerr") + src.filename().wstring() + L" al respaldo.");
+            logInfo(tr("lg.copyerr") + src.filename().wstring() + tr("lg.tobackup"));
             return false;
         }
         copied++;
@@ -398,7 +404,7 @@ bool Server::start(const Config& cfg, const ServerOptions& opts) {
     fs::path dotnet = tml / L"dotnet" / L"dotnet.exe";
     std::error_code ec;
     if (!fs::exists(dotnet, ec) || !fs::exists(tml / L"tModLoader.dll", ec)) {
-        logInfo(tr("lg.notml") + cfg.tmlPath + L". Abre tModLoader una vez desde Steam o corrige la carpeta en Configuracion.");
+        logInfo(tr("lg.notml") + cfg.tmlPath + L". " + tr("lg.opentml"));
         return false;
     }
 
@@ -494,6 +500,9 @@ void Server::kill() {
 }
 
 Server::~Server() {
+    // El espejo depende de esta app: se cierra y se espera su hilo (si no, std::terminate).
+    if (mirrorProc_) TerminateProcess(mirrorProc_, 0);
+    if (mirrorReader_.joinable()) mirrorReader_.join();
     if (!watcher_.joinable()) return;
     // Si el proceso ya termino, el hilo acaba enseguida; si no, no bloquear la salida de la app.
     if (process_ && WaitForSingleObject(process_, 0) == WAIT_OBJECT_0) watcher_.join();

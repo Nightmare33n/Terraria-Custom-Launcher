@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "Strings.h"
+
 using namespace winrt;
 using namespace winrt::Microsoft::UI::Xaml;
 using namespace winrt::Microsoft::UI::Xaml::Controls;
@@ -134,7 +136,7 @@ inline void runInBackground(std::function<void()> fn, std::function<void(const s
             std::string m = e.what();
             if (onError) onError(std::wstring(m.begin(), m.end()));
         } catch (...) {
-            if (onError) onError(L"error inesperado");
+            if (onError) onError(tr("common.unexpected"));
         }
     }).detach();
 }

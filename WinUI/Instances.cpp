@@ -346,7 +346,7 @@ bool exportInstance(const Instance& inst, const fs::path& outFile, std::wstring*
         fs::copy_file(inst.dir / L"Mods" / (mod.name + L".tmod"), dir / L"Mods" / (mod.name + L".tmod"),
                       fs::copy_options::overwrite_existing, ec);
         if (ec) {
-            if (error) *error = tr("lg.missingfile") + mod.name + L".tmod en la instancia.";
+            if (error) *error = tr("lg.missingfile") + mod.name + L".tmod" + tr("lg.ininstance");
             fs::remove_all(dir, ec);
             return false;
         }

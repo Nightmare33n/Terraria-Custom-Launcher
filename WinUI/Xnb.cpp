@@ -125,6 +125,9 @@ public:
 
     // Descomprime un bloque XNA (input de inLen bytes) que produce exactamente outLen bytes.
     bool decompress(const uint8_t* in, size_t inLen, uint8_t* out, int outLen) {
+        // XNA escribe cuadros de hasta 32 KB que empiezan en multiplos de 32 KB de la ventana:
+        // asi la salida de un cuadro nunca da la vuelta a la ventana.
+        if (outLen <= 0 || outLen > 0x8000 || (pos_ & 0x7FFF) != 0) return false;
         BitReader br(in, inLen);
         if (!headerRead_) {
             if (br.read(1)) intelFileSize_ = (int32_t)((br.read(16) << 16) | br.read(16));
@@ -250,8 +253,10 @@ public:
                 thisRun -= matchLength;
             }
         }
-        uint32_t start = (pos_ == 0 ? kWindowSize : pos_) - (uint32_t)outLen;
-        memcpy(out, &window_[start & (kWindowSize - 1)], outLen);
+        uint32_t start = ((pos_ == 0 ? kWindowSize : pos_) - (uint32_t)outLen) & (kWindowSize - 1);
+        uint32_t first = std::min<uint32_t>((uint32_t)outLen, kWindowSize - start);
+        memcpy(out, &window_[start], first);
+        if (first < (uint32_t)outLen) memcpy(out + first, &window_[0], outLen - first);
         applyIntel(out, outLen);
         return true;
     }
@@ -338,6 +343,7 @@ bool decompressXnb(const uint8_t* in, size_t inLen, std::vector<uint8_t>& out, s
             ip += 2;
         }
         if (blockSize == 0 || frameSize == 0) break;
+        if (frameSize > 0x8000) return false;  // XNA nunca usa cuadros mayores
         if (ip + blockSize > inLen) return false;
         frameSize = (int)std::min<size_t>(frameSize, outLen - op);
         if (!lzx.decompress(in + ip, blockSize, out.data() + op, frameSize)) return false;
@@ -348,11 +354,12 @@ bool decompressXnb(const uint8_t* in, size_t inLen, std::vector<uint8_t>& out, s
 }
 
 int read7BitInt(const std::vector<uint8_t>& d, size_t& p) {
-    int result = 0, shift = 0;
+    uint32_t result = 0;
+    int shift = 0;
     while (p < d.size() && shift < 35) {
         uint8_t b = d[p++];
-        result |= (b & 0x7F) << shift;
-        if (!(b & 0x80)) return result;
+        result |= (uint32_t)(b & 0x7F) << shift;
+        if (!(b & 0x80)) return result > 0x7FFFFFFF ? -1 : (int)result;
         shift += 7;
     }
     return -1;

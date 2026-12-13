@@ -291,4 +291,12 @@ static const StringDef kStrings[] = {
     {"lg.openfail", L"No pude abrir tModLoader (error ", L"Could not open tModLoader (error ", L"tModLoaderを起動できませんでした (エラー "},
     {"lg.backupcreated", L"Respaldo creado: ", L"Backup created: ", L"バックアップ作成: "},
     {"srv.refresh", L"Actualizar lista", L"Refresh", L"再読み込み"},
+    {"upd.installnow", L"Instalar ahora", L"Install now", L"今すぐインストール"},
+    {"srv.youip", L"Tú: IP 127.0.0.1, ", L"You: IP 127.0.0.1, ", L"あなた: IP 127.0.0.1, "},
+    {"nw.in", L" en ", L" in ", L" - "},
+    {"lg.tobackup", L" al respaldo.", L" to the backup.", L" をバックアップへ。"},
+    {"lg.opentml", L"Abre tModLoader una vez desde Steam o corrige la carpeta en Configuración.", L"Open tModLoader once from Steam or fix the folder in Server settings.", L"Steamから一度tModLoaderを起動するか、サーバー設定でフォルダーを修正してください。"},
+    {"lg.ininstance", L" en la instancia.", L" in the instance.", L" (インスタンス内)。"},
+    {"common.unexpected", L"error inesperado", L"unexpected error", L"予期しないエラー"},
+    {"lg.modsdots", L" mods...", L" mods...", L" 個のMod..."},
 };

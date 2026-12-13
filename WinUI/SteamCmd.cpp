@@ -192,7 +192,7 @@ DownloadResult downloadWorkshopItems(const std::vector<std::wstring>& ids, Progr
             }
         }
         pending = stillFailing;
-        if (!pending.empty() && attempt < 2) report(tr("lg.retrying") + std::to_wstring(pending.size()) + L" mods...");
+        if (!pending.empty() && attempt < 2) report(tr("lg.retrying") + std::to_wstring(pending.size()) + tr("lg.modsdots"));
     }
     result.failed = pending;
     for (auto& id : ids) done.insert(id);

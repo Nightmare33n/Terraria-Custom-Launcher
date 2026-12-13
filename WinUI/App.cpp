@@ -139,6 +139,8 @@ struct MainWindow {
             });
     }
 
+    fs::path stagedUpdate;  // descargada y verificada, esperando a que se pueda instalar
+
     void finishUpdate(bool ok, const fs::path& staging, const std::wstring& err) {
         if (!ok) {
             updating = false;
@@ -146,6 +148,26 @@ struct MainWindow {
             updateBar.Message(err);
             return;
         }
+        stagedUpdate = staging;
+        installStaged();
+    }
+
+    // Instala la version descargada solo si no hay servidor ni trabajos de Modpacks
+    // (pueden haber empezado mientras se descargaba).
+    void installStaged() {
+        if (stagedUpdate.empty()) return;
+        if (serverPage.active() || modpacksPage.busy) {
+            updating = false;
+            updateBar.Severity(InfoBarSeverity::Warning);
+            updateBar.Message(tr("upd.stopfirst"));
+            Button now;
+            now.Content(box_value(tr("upd.installnow")));
+            now.Click([this](IInspectable const&, RoutedEventArgs const&) { installStaged(); });
+            updateBar.ActionButton(now);
+            updateBar.IsOpen(true);
+            return;
+        }
+        fs::path staging = stagedUpdate;
         wchar_t exe[MAX_PATH];
         GetModuleFileNameW(nullptr, exe, MAX_PATH);
         fs::path appDir = fs::path(exe).parent_path();

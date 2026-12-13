@@ -20,15 +20,15 @@ static const wchar_t* kLeaveTails[] = {L" has left.", L" se ha ido.", L" ha aban
 
 LineKind classifyLine(const std::wstring& line) {
     if (line.empty()) return LineKind::Normal;
-    for (auto t : kJoinTails)
-        if (endsWith(line, t) && line.size() > wcslen(t)) return LineKind::Join;
-    for (auto t : kLeaveTails)
-        if (endsWith(line, t) && line.size() > wcslen(t)) return LineKind::Leave;
-    // Chat: "<Nombre> mensaje"
+    // Chat primero: "<Nombre> mensaje" (un jugador puede escribir "X has joined." en el chat)
     if (line[0] == L'<') {
         size_t close = line.find(L"> ");
         if (close != std::wstring::npos && close > 1) return LineKind::Chat;
     }
+    for (auto t : kJoinTails)
+        if (endsWith(line, t) && line.size() > wcslen(t)) return LineKind::Join;
+    for (auto t : kLeaveTails)
+        if (endsWith(line, t) && line.size() > wcslen(t)) return LineKind::Leave;
     if (line == L"Server started" || line == L"Servidor iniciado") return LineKind::Started;
     std::wstring l = lowerCopy(line);
     if (contains(l, L"exception") || contains(l, L"error") || contains(l, L"fatal")) return LineKind::Error;

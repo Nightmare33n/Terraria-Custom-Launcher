@@ -411,7 +411,7 @@ struct ServerPage {
                 std::wstring how = cfg.connection == L"steam-friends"  ? tr("srv.howfriends")
                                    : cfg.connection == L"steam-private" ? tr("srv.howprivate")
                                                                         : tr("srv.howip") + where + L".  ";
-                status.Message(server.world().stem().wstring() + L"  -  " + how + L"Tu: IP 127.0.0.1, " + where + L".");
+                status.Message(server.world().stem().wstring() + L"  -  " + how + tr("srv.youip") + where + L".");
                 break;
             }
             case State::Stopping:
@@ -506,7 +506,7 @@ struct ServerPage {
             return;
         }
         cfg.lastWorld = world.stem().wstring();
-        saveConfig(cfg);
+        updateConfig([w = cfg.lastWorld](Config& c) { c.lastWorld = w; });
         // El respaldo de un mundo grande tarda: en segundo plano, y luego se arranca.
         setState(State::Loading);
         status.Title(tr("srv.backingup"));
@@ -744,7 +744,17 @@ struct ServerPage {
         cfg.highPriority = tPrio.IsOn();
         auto path = trim(std::wstring(tPath.Text()));
         if (!path.empty()) cfg.tmlPath = path;
-        saveConfig(cfg);
+        Config mine = cfg;  // solo los ajustes del servidor; tema, idioma y actualizaciones quedan como esten
+        updateConfig([mine](Config& c) {
+            c.port = mine.port;
+            c.maxPlayers = mine.maxPlayers;
+            c.autosaveMinutes = mine.autosaveMinutes;
+            c.keepBackups = mine.keepBackups;
+            c.password = mine.password;
+            c.connection = mine.connection;
+            c.highPriority = mine.highPriority;
+            c.tmlPath = mine.tmlPath;
+        });
         log(tr("cfg.saved"));
         setState(state);
     }
@@ -827,7 +837,7 @@ struct ServerPage {
 
         ContentDialog d;
         d.XamlRoot(root.XamlRoot());
-        d.Title(box_value(tr("srv.newworld") + (profile ? L" en " + profile->name : std::wstring())));
+        d.Title(box_value(tr("srv.newworld") + (profile ? tr("nw.in") + profile->name : std::wstring())));
         d.Content(p);
         d.PrimaryButtonText(tr("nw.create"));
         d.CloseButtonText(tr("common.cancel"));
@@ -853,7 +863,7 @@ struct ServerPage {
         opts.worldSize = cSize.SelectedIndex() + 1;
         opts.difficulty = cDiff.SelectedIndex();
         cfg.lastWorld = file.stem().wstring();
-        saveConfig(cfg);
+        updateConfig([w = cfg.lastWorld](Config& c) { c.lastWorld = w; });
         startWith(opts);
     }
 
