@@ -32,11 +32,19 @@ $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLower()
 "$hash  $name.zip" | Set-Content -LiteralPath "$zip.sha256" -Encoding ascii -NoNewline
 Write-Host "Paquete: $zip ($hash)"
 
-# 3. Publicar
+# 3. Instalador (Inno Setup 6)
+$iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $iscc) { throw 'No encontre Inno Setup 6 (ISCC.exe)' }
+& $iscc /Q "$root\installer.iss" "/DAppVersion=$version"
+if ($LASTEXITCODE -ne 0) { throw 'El instalador no se pudo compilar' }
+$setup = "$dist\TerrariaCustomLauncher-$tag-Setup.exe"
+Write-Host "Instalador: $setup"
+
+# 4. Publicar
 $notes = "$root\docs\releases\$tag.md"
-$args = @('release', 'create', $tag, $zip, "$zip.sha256", '--title', "Terraria Custom Launcher $version", '--repo', 'Nightmare33n/Terraria-Custom-Launcher')
-if (Test-Path $notes) { $args += @('--notes-file', $notes) } else { $args += @('--generate-notes') }
-if ($Draft) { $args += '--draft' }
-& gh @args
+$ghArgs = @('release', 'create', $tag, $zip, "$zip.sha256", $setup, '--title', "Terraria Custom Launcher $version", '--repo', 'Nightmare33n/Terraria-Custom-Launcher')
+if (Test-Path $notes) { $ghArgs += @('--notes-file', $notes) } else { $ghArgs += @('--generate-notes') }
+if ($Draft) { $ghArgs += '--draft' }
+& gh @ghArgs
 if ($LASTEXITCODE -ne 0) { throw 'gh release create fallo (gh instalado y con sesion iniciada?)' }
 Write-Host "Publicado $tag"
