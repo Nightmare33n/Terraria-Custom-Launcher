@@ -783,8 +783,8 @@ TEST(assoc_registry) {
     registerTmpackAssociation();
     wchar_t exe[MAX_PATH];
     GetModuleFileNameW(nullptr, exe, MAX_PATH);
-    CHECK(regDefault(L"Software\\Classes\\.tmpack") == L"GestorServidorTerraria.tmpack", regDefault(L"Software\\Classes\\.tmpack"));
-    std::wstring cmd = regDefault(L"Software\\Classes\\GestorServidorTerraria.tmpack\\shell\\open\\command");
+    CHECK(regDefault(L"Software\\Classes\\.tmpack") == L"TerrariaCustomLauncher.tmpack", regDefault(L"Software\\Classes\\.tmpack"));
+    std::wstring cmd = regDefault(L"Software\\Classes\\TerrariaCustomLauncher.tmpack\\shell\\open\\command");
     CHECK(cmd.find(exe) != std::wstring::npos, cmd);
     CHECK(cmd.find(L"\"%1\"") != std::wstring::npos, cmd);
 }

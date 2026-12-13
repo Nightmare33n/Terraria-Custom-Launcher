@@ -67,7 +67,7 @@
   <PropertyGroup>
     <OutDir>$(MSBuildProjectDirectory)\bin\</OutDir>
     <IntDir>$(MSBuildProjectDirectory)\obj\</IntDir>
-    <TargetName>GestorServidorTerraria</TargetName>
+    <TargetName>TerrariaCustomLauncher</TargetName>
   </PropertyGroup>
 
   <ItemDefinitionGroup>

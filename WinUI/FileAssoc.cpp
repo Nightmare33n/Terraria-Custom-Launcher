@@ -14,11 +14,12 @@ static void setDefault(const std::wstring& key, const std::wstring& value) {
 void registerTmpackAssociation() {
     wchar_t exe[MAX_PATH];
     GetModuleFileNameW(nullptr, exe, MAX_PATH);
-    const std::wstring prog = L"Software\\Classes\\GestorServidorTerraria.tmpack";
-    setDefault(L"Software\\Classes\\.tmpack", L"GestorServidorTerraria.tmpack");
+    const std::wstring prog = L"Software\\Classes\\TerrariaCustomLauncher.tmpack";
+    setDefault(L"Software\\Classes\\.tmpack", L"TerrariaCustomLauncher.tmpack");
     setDefault(prog, L"Modpack de tModLoader");
     setDefault(prog + L"\\DefaultIcon", L"\"" + std::wstring(exe) + L"\",0");
     setDefault(prog + L"\\shell\\open\\command", L"\"" + std::wstring(exe) + L"\" \"%1\"");
+    RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\GestorServidorTerraria.tmpack");  // nombre de versiones anteriores
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
 }
 
@@ -34,7 +35,7 @@ std::optional<fs::path> tmpackFromArgs(int argc, wchar_t** argv) {
 
 bool forwardToRunningInstance(const std::optional<fs::path>& file) {
     // El mutex vive mientras viva este proceso: marca que la app ya esta abierta.
-    static HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\GestorServidorTerraria");
+    static HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\TerrariaCustomLauncher");
     if (GetLastError() != ERROR_ALREADY_EXISTS) return false;
     HWND target = FindWindowW(L"WinUIDesktopWin32WindowClass", L"Terraria Custom Launcher");
     if (!target) return false;  // la otra copia aun no tiene ventana: seguir normal
