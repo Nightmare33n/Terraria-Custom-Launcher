@@ -23,4 +23,4 @@ WinUI/build.log
 WinUI/selftest-*.txt
 *.log
 .superpowers/
-releases/
+/releases/
