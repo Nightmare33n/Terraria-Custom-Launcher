@@ -1,4 +1,5 @@
 #include "corepch.h"
+#include "Strings.h"
 #include "Core.h"
 
 #include <algorithm>
@@ -225,17 +226,17 @@ bool backupWorld(const fs::path& world, int keep) {
         if (!fs::exists(src, ec)) continue;
         fs::copy_file(src, dest / src.filename(), fs::copy_options::overwrite_existing, ec);
         if (ec) {
-            logInfo(L"Error copiando " + src.filename().wstring() + L" al respaldo.");
+            logInfo(tr("lg.copyerr") + src.filename().wstring() + L" al respaldo.");
             return false;
         }
         copied++;
     }
     if (copied == 0) {
-        logInfo(L"No encontre archivos del mundo para respaldar.");
+        logInfo(tr("lg.noworldfiles"));
         return false;
     }
     pruneBackups(backupRoot / name, keep);
-    logInfo(L"Respaldo creado: Respaldos\\" + name + L"\\" + dest.filename().wstring());
+    logInfo(tr("lg.backupcreated") + L"Respaldos\\" + name + L"\\" + dest.filename().wstring());
     return true;
 }
 
@@ -397,7 +398,7 @@ bool Server::start(const Config& cfg, const ServerOptions& opts) {
     fs::path dotnet = tml / L"dotnet" / L"dotnet.exe";
     std::error_code ec;
     if (!fs::exists(dotnet, ec) || !fs::exists(tml / L"tModLoader.dll", ec)) {
-        logInfo(L"No encontre tModLoader en: " + cfg.tmlPath + L". Abre tModLoader una vez desde Steam o corrige la carpeta en Configuracion.");
+        logInfo(tr("lg.notml") + cfg.tmlPath + L". Abre tModLoader una vez desde Steam o corrige la carpeta en Configuracion.");
         return false;
     }
 
@@ -444,7 +445,7 @@ bool Server::start(const Config& cfg, const ServerOptions& opts) {
     // Suspendido hasta meterlo en el Job, para que sus hijos (submundos de SubworldLibrary) tambien entren.
     if (!CreateProcessW(nullptr, cmdBuf.data(), nullptr, nullptr, FALSE, CREATE_NEW_CONSOLE | CREATE_SUSPENDED,
                         nullptr, cfg.tmlPath.c_str(), &si, &pi)) {
-        logInfo(L"No pude iniciar el servidor (error " + std::to_wstring(GetLastError()) + L").");
+        logInfo(tr("lg.startfail") + std::to_wstring(GetLastError()) + L").");
         return false;
     }
     if (job_) CloseHandle(job_);
@@ -468,7 +469,7 @@ bool Server::start(const Config& cfg, const ServerOptions& opts) {
 bool Server::send(const std::wstring& command) {
     if (!running_) return false;
     if (!runHelper(L"--enviar", pid_, command)) {
-        logInfo(L"No pude mandar el comando al servidor.");
+        logInfo(tr("lg.sendfail"));
         return false;
     }
     return true;
@@ -581,7 +582,7 @@ void Server::watch() {
     // Submundos que siguen vivos: se les dan 20 s para cerrarse solos y luego se cierran.
     for (int i = 0; i < 20 && leftoverProcesses() > 0; i++) std::this_thread::sleep_for(1s);
     if (leftoverProcesses() > 0) {
-        logInfo(L"Cerrando procesos de submundos que quedaron abiertos.");
+        logInfo(tr("lg.subworlds"));
         TerminateJobObject(job_, 0);
         for (int i = 0; i < 10 && leftoverProcesses() > 0; i++) std::this_thread::sleep_for(500ms);
     }
@@ -639,7 +640,7 @@ bool saveAndWait(Server& server) {
     std::error_code ec;
     auto before = fs::last_write_time(server.world(), ec);
     if (!server.send(L"save")) return false;
-    logInfo(L"Guardando el mundo...");
+    logInfo(tr("lg.savingworld"));
     auto deadline = std::chrono::steady_clock::now() + 180s;
     while (std::chrono::steady_clock::now() < deadline) {
         std::this_thread::sleep_for(500ms);
@@ -649,6 +650,6 @@ bool saveAndWait(Server& server) {
         }
         if (!server.running()) return false;
     }
-    logInfo(L"El guardado tardo demasiado; respaldo lo que haya en disco.");
+    logInfo(tr("lg.saveslow"));
     return false;
 }

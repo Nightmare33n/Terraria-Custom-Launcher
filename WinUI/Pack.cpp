@@ -1,4 +1,5 @@
 #include "corepch.h"
+#include "Strings.h"
 #include "Pack.h"
 
 #include <fstream>
@@ -146,14 +147,14 @@ bool exportPack(const std::wstring& name, const fs::path& outFile, Progress prog
     fs::path enabledFile = mainDir / L"Mods" / L"enabled.json";
 
     auto names = readEnabledJson(enabledFile);
-    if (names.empty()) return fail(L"No hay mods activados (o no se pudo leer enabled.json).");
+    if (names.empty()) return fail(tr("lg.noenabled"));
     std::wstring tmlVersion = installedTmlVersion(tml);
     std::vector<std::wstring> missing;
     auto mods = resolveMods(names, mainDir / L"Mods", workshop, tmlVersion, &missing);
     if (!missing.empty()) {
         std::wstring list;
         for (auto& m : missing) list += (list.empty() ? L"" : L", ") + m;
-        return fail(L"No encontre estos mods activados: " + list);
+        return fail(tr("lg.missingenabled") + list);
     }
 
     fs::path tmp = freshTempDir(L"export-");
@@ -169,7 +170,7 @@ bool exportPack(const std::wstring& name, const fs::path& outFile, Progress prog
     std::wstring install;
     for (size_t i = 0; i < mods.size(); i++) {
         auto& r = mods[i];
-        report(0.75 * i / mods.size(), L"Revisando " + r.name);
+        report(0.75 * i / mods.size(), tr("lg.checking") + r.name);
         PackMod pm;
         pm.name = r.name;
         pm.version = r.version;
@@ -184,13 +185,13 @@ bool exportPack(const std::wstring& name, const fs::path& outFile, Progress prog
             fs::copy_file(r.file, tmp / L"Mods" / (r.name + L".tmod"), fs::copy_options::overwrite_existing, ec);
             if (ec) {
                 fs::remove_all(tmp, ec);
-                return fail(L"No pude copiar " + r.name + L".tmod");
+                return fail(tr("lg.copyfail") + r.name + L".tmod");
             }
         }
         m.mods.push_back(pm);
     }
 
-    report(0.8, L"Copiando configuraciones");
+    report(0.8, tr("lg.copyconfigs2"));
     fs::copy_file(enabledFile, tmp / L"Mods" / L"enabled.json", fs::copy_options::overwrite_existing, ec);
     writeText(tmp / L"Mods" / L"install.txt", install);
     writeText(tmp / L"Mods" / L"tmlversion.txt", tmlVersion);
@@ -198,11 +199,11 @@ bool exportPack(const std::wstring& name, const fs::path& outFile, Progress prog
         fs::copy(mainDir / L"ModConfigs", tmp / L"ModConfigs", fs::copy_options::recursive, ec);
     writeText(tmp / L"pack.json", manifestToJson(m));
 
-    report(0.85, L"Comprimiendo");
+    report(0.85, tr("lg.compressing"));
     bool zipped = zipDirectory(tmp, outFile);
     fs::remove_all(tmp, ec);
-    if (!zipped) return fail(L"No pude crear el archivo " + outFile.wstring());
-    report(1.0, L"Listo");
+    if (!zipped) return fail(tr("lg.filecreatefail") + outFile.wstring());
+    report(1.0, tr("lg.done"));
     return true;
 }
 
@@ -211,10 +212,10 @@ std::optional<PackManifest> readPack(const fs::path& tmpack, const fs::path& ext
         if (error) *error = e;
         return std::nullopt;
     };
-    if (!unzipTo(tmpack, extractDir)) return fail(L"No pude abrir el archivo (no es un .tmpack valido).");
+    if (!unzipTo(tmpack, extractDir)) return fail(tr("lg.badpack"));
     std::error_code ec;
-    if (!fs::exists(extractDir / L"pack.json", ec)) return fail(L"El archivo no tiene pack.json.");
+    if (!fs::exists(extractDir / L"pack.json", ec)) return fail(tr("lg.nopackjson"));
     auto m = manifestFromJson(readText(extractDir / L"pack.json"));
-    if (!m) return fail(L"pack.json danado o de una version que no entiendo.");
+    if (!m) return fail(tr("lg.badpackjson"));
     return m;
 }

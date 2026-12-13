@@ -1,4 +1,5 @@
 #include "corepch.h"
+#include "Strings.h"
 #include "Instances.h"
 
 #include <algorithm>
@@ -111,7 +112,7 @@ static std::vector<std::wstring> fetchWorkshopMods(const std::vector<const PackM
     std::vector<std::wstring> failed;
     if (mods.empty()) return failed;
     std::wstring err;
-    report(0, L"Preparando SteamCMD...");
+    report(0, tr("lg.prepsteamcmd"));
     if (!ensureSteamCmd([&](double f, const std::wstring& d) { report(0.1 * f, d); }, &err)) {
         for (auto* m : mods) failed.push_back(m->workshopId);
         return failed;
@@ -134,7 +135,7 @@ static std::vector<std::wstring> fetchWorkshopMods(const std::vector<const PackM
         fs::copy_file(*file, modsDir / (m->name + L".tmod"), fs::copy_options::overwrite_existing, ec);
         if (ec) failed.push_back(m->workshopId);
     }
-    report(1, L"Mods listos");
+    report(1, tr("lg.modsready"));
     return failed;
 }
 
@@ -179,7 +180,7 @@ std::optional<ImportReport> importPack(const fs::path& tmpack, std::optional<Exi
     fs::path extract = fs::path(tmp) / L"GestorServidorTerraria" / (L"import-" + std::to_wstring(GetTickCount64()));
     fs::remove_all(extract, ec);
 
-    report(0.0, L"Abriendo el modpack...");
+    report(0.0, tr("lg.openingpack"));
     std::wstring err;
     auto m = readPack(tmpack, extract, &err);
     if (!m) {
@@ -215,14 +216,14 @@ std::optional<ImportReport> importPack(const fs::path& tmpack, std::optional<Exi
     for (auto sub : {L"Mods", L"ModConfigs", L"Players", L"Worlds"}) fs::create_directories(dir / sub, ec);
     if (!fs::exists(dir / L"Mods", ec)) {
         fs::remove_all(extract, ec);
-        return fail(L"No pude crear la carpeta de la instancia en " + dir.wstring());
+        return fail(tr("lg.mkdirfail") + dir.wstring());
     }
     // Resolucion, idioma y controles del juego normal (solo si la instancia aun no tiene los suyos).
     for (auto file : {L"config.json", L"input profiles.json"})
         if (!fs::exists(dir / file, ec) && fs::exists(mainSaveDir() / file, ec))
             fs::copy_file(mainSaveDir() / file, dir / file, ec);
 
-    report(0.05, L"Copiando mods incluidos...");
+    report(0.05, tr("lg.copyembedded"));
     std::vector<const PackMod*> workshop;
     std::vector<std::wstring> embeddedMissing;
     for (auto& mod : m->mods) {
@@ -240,7 +241,7 @@ std::optional<ImportReport> importPack(const fs::path& tmpack, std::optional<Exi
     ImportReport r;
     r.failed = fetchWorkshopMods(workshop, dir / L"Mods", 0.1, 0.9, progress, &r.incompatible);
 
-    report(0.92, L"Copiando configuraciones...");
+    report(0.92, tr("lg.copyconfigs"));
     if (fs::exists(extract / L"Mods" / L"enabled.json", ec)) {
         fs::copy_file(extract / L"Mods" / L"enabled.json", dir / L"Mods" / L"enabled.json",
                       fs::copy_options::overwrite_existing, ec);
@@ -267,7 +268,7 @@ std::optional<ImportReport> importPack(const fs::path& tmpack, std::optional<Exi
     writeState(r.instance);
     r.changedVersions = changedVersions(*m, dir / L"Mods");
     r.tmlMismatch = !sameTmlSeries(m->tmlVersion, tmlDirVersion());
-    report(1.0, r.instance.incomplete ? L"Importado con mods faltantes" : L"Importado");
+    report(1.0, r.instance.incomplete ? tr("lg.importedmissing") : tr("lg.imported"));
     return r;
 }
 
@@ -345,7 +346,7 @@ bool exportInstance(const Instance& inst, const fs::path& outFile, std::wstring*
         fs::copy_file(inst.dir / L"Mods" / (mod.name + L".tmod"), dir / L"Mods" / (mod.name + L".tmod"),
                       fs::copy_options::overwrite_existing, ec);
         if (ec) {
-            if (error) *error = L"Falta " + mod.name + L".tmod en la instancia.";
+            if (error) *error = tr("lg.missingfile") + mod.name + L".tmod en la instancia.";
             fs::remove_all(dir, ec);
             return false;
         }
@@ -357,7 +358,7 @@ bool exportInstance(const Instance& inst, const fs::path& outFile, std::wstring*
     writeText(dir / L"pack.json", manifestToJson(inst.manifest));
     bool ok = zipDirectory(dir, outFile);
     fs::remove_all(dir, ec);
-    if (!ok && error) *error = L"No pude crear " + outFile.wstring();
+    if (!ok && error) *error = tr("lg.cantcreate") + outFile.wstring();
     return ok;
 }
 

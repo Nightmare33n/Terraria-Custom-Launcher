@@ -1,4 +1,5 @@
 #include "corepch.h"
+#include "Strings.h"
 #include "Updater.h"
 
 #include <urlmon.h>
@@ -57,7 +58,7 @@ std::optional<ReleaseInfo> fetchLatestRelease(std::wstring* error) {
     // User-Agent generico (GitHub exige uno); no se manda ningun dato del usuario.
     HINTERNET session = WinHttpOpen(L"TerrariaCustomLauncher", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!session) return fail(L"Sin conexion.");
+    if (!session) return fail(tr("lg.offline"));
     WinHttpSetTimeouts(session, 5000, 5000, 10000, 10000);
     std::string body;
     DWORD status = 0;
@@ -81,10 +82,10 @@ std::optional<ReleaseInfo> fetchLatestRelease(std::wstring* error) {
     if (req) WinHttpCloseHandle(req);
     if (conn) WinHttpCloseHandle(conn);
     WinHttpCloseHandle(session);
-    if (status == 404) return fail(L"Todavia no hay versiones publicadas.");
-    if (status != 200) return fail(L"No se pudo consultar GitHub (sin conexion o servicio caido).");
+    if (status == 404) return fail(tr("lg.noreleases"));
+    if (status != 200) return fail(tr("lg.githubfail"));
     auto r = parseLatestRelease(std::wstring(winrt::to_hstring(body)));
-    if (!r) return fail(L"La version publicada no trae el paquete de Windows.");
+    if (!r) return fail(tr("lg.nowinpkg"));
     return r;
 }
 
@@ -109,10 +110,10 @@ bool downloadAndStage(const ReleaseInfo& rel, fs::path& stagingDir, Progress pro
         return false;
     };
     fs::path zip = base / L"paquete.zip", sha = base / L"paquete.zip.sha256";
-    report(0.05, L"Descargando " + rel.version + L"...");
-    if (FAILED(URLDownloadToFileW(nullptr, rel.zipUrl.c_str(), zip.c_str(), 0, nullptr))) return fail(L"No se pudo descargar la actualizacion.");
-    if (FAILED(URLDownloadToFileW(nullptr, rel.shaUrl.c_str(), sha.c_str(), 0, nullptr))) return fail(L"No se pudo descargar la firma (sha256).");
-    report(0.7, L"Verificando...");
+    report(0.05, tr("lg.downloadingv") + rel.version + L"...");
+    if (FAILED(URLDownloadToFileW(nullptr, rel.zipUrl.c_str(), zip.c_str(), 0, nullptr))) return fail(tr("lg.dlupdfail"));
+    if (FAILED(URLDownloadToFileW(nullptr, rel.shaUrl.c_str(), sha.c_str(), 0, nullptr))) return fail(tr("lg.dlshafail"));
+    report(0.7, tr("lg.verifying"));
     std::ifstream f(sha, std::ios::binary);
     std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     f.close();
@@ -122,11 +123,11 @@ bool downloadAndStage(const ReleaseInfo& rel, fs::path& stagingDir, Progress pro
         else if (!expected.empty()) break;
     }
     if (expected.size() != 64 || sha256File(zip) != expected)
-        return fail(L"La descarga no coincide con su firma; no se aplico nada.");
-    report(0.85, L"Descomprimiendo...");
-    if (!unzipTo(zip, base / L"staging")) return fail(L"No se pudo descomprimir la actualizacion.");
+        return fail(tr("lg.badsig"));
+    report(0.85, tr("lg.unzipping"));
+    if (!unzipTo(zip, base / L"staging")) return fail(tr("lg.unzipupdfail"));
     stagingDir = base / L"staging";
-    report(1.0, L"Lista para instalar");
+    report(1.0, tr("lg.readyinstall"));
     return true;
 }
 

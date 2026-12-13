@@ -1,4 +1,5 @@
 #include "corepch.h"
+#include "Strings.h"
 #include "Launch.h"
 
 std::wstring clientCommandLine(const Config& cfg, const Instance& inst) {
@@ -10,7 +11,7 @@ std::wstring clientCommandLine(const Config& cfg, const Instance& inst) {
 bool launchClient(const Config& cfg, const Instance& inst, std::wstring* error) {
     std::error_code ec;
     if (!fs::exists(fs::path(cfg.tmlPath) / L"tModLoader.dll", ec)) {
-        if (error) *error = L"No encontre tModLoader en " + cfg.tmlPath;
+        if (error) *error = tr("lg.notml2") + cfg.tmlPath;
         return false;
     }
     std::wstring cmd = clientCommandLine(cfg, inst);
@@ -23,7 +24,7 @@ bool launchClient(const Config& cfg, const Instance& inst, std::wstring* error) 
     PROCESS_INFORMATION pi{};
     if (!CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
                         cfg.tmlPath.c_str(), &si, &pi)) {
-        if (error) *error = L"No pude abrir tModLoader (error " + std::to_wstring(GetLastError()) + L").";
+        if (error) *error = tr("lg.openfail") + std::to_wstring(GetLastError()) + L").";
         return false;
     }
     CloseHandle(pi.hThread);

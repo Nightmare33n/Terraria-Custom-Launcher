@@ -77,7 +77,7 @@ struct MainWindow {
     // Consulta GitHub en segundo plano. manual: desde el boton de Ajustes (avisa tambien si no hay nada).
     void checkForUpdates(bool manual) {
         auto q = Dispatching::DispatcherQueue::GetForCurrentThread();
-        if (manual && updateStatus) updateStatus.Text(L"Buscando...");
+        if (manual && updateStatus) updateStatus.Text(tr("upd.searching"));
         runInBackground(
             [this, manual, q] {
                 std::wstring err;
@@ -86,9 +86,9 @@ struct MainWindow {
                     if (rel && isNewer(rel->version, kAppVersion)) {
                         pendingRelease = rel;
                         showUpdateBar();
-                        if (updateStatus) updateStatus.Text(L"Hay una version nueva: " + rel->version);
+                        if (updateStatus) updateStatus.Text(tr("upd.newversion") + rel->version);
                     } else if (manual && updateStatus) {
-                        updateStatus.Text(rel ? L"Tienes la ultima version (" + std::wstring(kAppVersion) + L")." : err);
+                        updateStatus.Text(rel ? tr("upd.uptodate") + std::wstring(kAppVersion) + L")." : err);
                     }
                 });
             },
@@ -98,12 +98,12 @@ struct MainWindow {
     void showUpdateBar() {
         if (!updateBar || !pendingRelease) return;
         updateBar.Severity(InfoBarSeverity::Informational);
-        updateBar.Title(L"Version " + pendingRelease->version + L" disponible");
+        updateBar.Title(tr("upd.version") + pendingRelease->version + tr("upd.available"));
         std::wstring notes = pendingRelease->notes;
         if (notes.size() > 300) notes = notes.substr(0, 300) + L"...";
         updateBar.Message(notes);
         Button go;
-        go.Content(box_value(L"Actualizar"));
+        go.Content(box_value(tr("common.update")));
         go.Click([this](IInspectable const&, RoutedEventArgs const&) { startUpdate(); });
         updateBar.ActionButton(go);
         updateBar.IsOpen(true);
@@ -113,12 +113,12 @@ struct MainWindow {
         if (!pendingRelease || updating) return;
         if (serverPage.active() || modpacksPage.busy) {
             updateBar.Severity(InfoBarSeverity::Warning);
-            updateBar.Message(L"Para el servidor y espera a que terminen los trabajos de Modpacks antes de actualizar.");
+            updateBar.Message(tr("upd.stopfirst"));
             return;
         }
         updating = true;
         updateBar.ActionButton(nullptr);
-        updateBar.Message(L"Descargando...");
+        updateBar.Message(tr("upd.downloading"));
         ReleaseInfo rel = *pendingRelease;
         auto q = Dispatching::DispatcherQueue::GetForCurrentThread();
         runInBackground(
@@ -152,7 +152,7 @@ struct MainWindow {
         if (!looksLikeAppDir(appDir)) {
             updating = false;
             updateBar.Severity(InfoBarSeverity::Error);
-            updateBar.Message(L"No encontre la carpeta de la app; no se actualizo.");
+            updateBar.Message(tr("upd.noappdir"));
             return;
         }
         // El exe nuevo se llama TerrariaCustomLauncher.exe; se abre ese al terminar.
@@ -161,7 +161,7 @@ struct MainWindow {
         if (!launchApplyScript(script)) {
             updating = false;
             updateBar.Severity(InfoBarSeverity::Error);
-            updateBar.Message(L"No se pudo iniciar el actualizador.");
+            updateBar.Message(tr("upd.applierfail"));
             return;
         }
         allowClose = true;
@@ -171,19 +171,19 @@ struct MainWindow {
     UIElement buildUpdatesSection() {
         StackPanel p;
         p.Spacing(12);
-        p.Children().Append(heading(L"Actualizaciones"));
+        p.Children().Append(heading(tr("upd.title")));
         TextBlock ver;
-        ver.Text(L"Version instalada: " + std::wstring(kAppVersion));
+        ver.Text(tr("upd.installed") + std::wstring(kAppVersion));
         p.Children().Append(ver);
         updateStatus = TextBlock();
         updateStatus.Opacity(0.8);
         updateStatus.TextWrapping(TextWrapping::Wrap);
-        if (pendingRelease) updateStatus.Text(L"Hay una version nueva: " + pendingRelease->version);
+        if (pendingRelease) updateStatus.Text(tr("upd.newversion") + pendingRelease->version);
         p.Children().Append(updateStatus);
-        auto check = makeButton(L"\uE895", L"Buscar actualizaciones", [this] { checkForUpdates(true); });
+        auto check = makeButton(L"\uE895", tr("upd.check"), [this] { checkForUpdates(true); });
         p.Children().Append(check);
         ToggleSwitch auto_;
-        auto_.Header(box_value(L"Buscar actualizaciones al abrir"));
+        auto_.Header(box_value(tr("upd.checkonstart")));
         auto_.IsOn(loadConfig().checkUpdates);
         auto_.Toggled([auto_](IInspectable const&, RoutedEventArgs const&) {
             Config c = loadConfig();
@@ -357,19 +357,19 @@ struct MainWindow {
     fire_and_forget busyOnClose() {
         ContentDialog d;
         d.XamlRoot(window.Content().XamlRoot());
-        d.Title(box_value(L"Hay un trabajo en curso"));
-        d.Content(box_value(L"Espera a que termine de importar, exportar o reparar el modpack antes de cerrar."));
-        d.CloseButtonText(L"Entendido");
+        d.Title(box_value(tr("app.busy.title")));
+        d.Content(box_value(tr("app.busy.msg")));
+        d.CloseButtonText(tr("common.ok"));
         co_await showDialog(d);
     }
 
     fire_and_forget confirmExit() {
         ContentDialog d;
         d.XamlRoot(window.Content().XamlRoot());
-        d.Title(box_value(L"El servidor sigue encendido"));
-        d.Content(box_value(L"Para salir hay que guardar y cerrar el servidor. ¿Lo hago ahora?"));
-        d.PrimaryButtonText(L"Guardar, cerrar y salir");
-        d.CloseButtonText(L"Cancelar");
+        d.Title(box_value(tr("app.exit.title")));
+        d.Content(box_value(tr("app.exit.msg")));
+        d.PrimaryButtonText(tr("app.exit.confirm"));
+        d.CloseButtonText(tr("common.cancel"));
         d.DefaultButton(ContentDialogButton::Primary);
         if (co_await showDialog(d) == ContentDialogResult::Primary) {
             serverPage.requestStopThen([this] {

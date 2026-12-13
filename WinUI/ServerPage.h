@@ -74,10 +74,10 @@ struct ServerPage {
             auto who = playerFromLine(line, kind);
             if (kind == LineKind::Join && who) {
                 players.insert(*who);
-                showEvent(InfoBarSeverity::Success, *who + L" entro al servidor");
+                showEvent(InfoBarSeverity::Success, *who + tr("srv.joined"));
             } else if (kind == LineKind::Leave && who) {
                 players.erase(*who);
-                showEvent(InfoBarSeverity::Warning, *who + L" salio del servidor");
+                showEvent(InfoBarSeverity::Warning, *who + tr("srv.left"));
             }
             updatePlayers();
         });
@@ -155,12 +155,12 @@ struct ServerPage {
         if (!playersText) return;
         std::wstring names;
         for (auto& p : players) names += (names.empty() ? L"" : L", ") + p;
-        playersText.Text(L"Jugadores: " + std::to_wstring(players.size()) + (names.empty() ? L"" : L"  (" + names + L")"));
+        playersText.Text(tr("srv.players") + std::to_wstring(players.size()) + (names.empty() ? L"" : L"  (" + names + L")"));
     }
 
     // Trabajo que bloquea (mandar comandos, esperar guardado) va fuera del hilo de la interfaz.
     void background(std::function<void()> fn) {
-        runInBackground(std::move(fn), [this](const std::wstring& m) { log(L"Error: " + m); });
+        runInBackground(std::move(fn), [this](const std::wstring& m) { log(tr("common.error") + m); });
     }
 
     Grid build(Dispatching::DispatcherQueue const& q) {
@@ -188,7 +188,7 @@ struct ServerPage {
         setState(state);  // al reconstruir (idioma/tema) el servidor puede estar encendido
         for (auto& line : consoleHistory) appendConsoleItem(line);
         updatePlayers();
-        if (consoleHistory.empty()) log(L"Listo. Elige un mundo y pulsa Iniciar servidor.");
+        if (consoleHistory.empty()) log(tr("srv.ready.hint"));
         return root;
     }
 
@@ -202,11 +202,11 @@ struct ServerPage {
             g.RowDefinitions().Append(r);
         }
         profileBox = ComboBox();
-        profileBox.Header(box_value(L"Perfil"));
+        profileBox.Header(box_value(tr("srv.profile")));
         profileBox.HorizontalAlignment(HorizontalAlignment::Stretch);
         profileBox.SelectionChanged([this](IInspectable const&, SelectionChangedEventArgs const&) { onProfileChanged(); });
         g.Children().Append(profileBox);
-        auto worldsTitle = heading(L"Mundos");
+        auto worldsTitle = heading(tr("srv.worlds"));
         Grid::SetRow(worldsTitle, 1);
         g.Children().Append(worldsTitle);
 
@@ -217,14 +217,14 @@ struct ServerPage {
 
         StackPanel buttons;
         buttons.Spacing(8);
-        btnStart = makeButton(L"\uE768", L"Iniciar servidor", [this] { startServer(); }, true);
+        btnStart = makeButton(L"\uE768", tr("srv.start"), [this] { startServer(); }, true);
         btnStart.HorizontalAlignment(HorizontalAlignment::Stretch);
-        auto btnBackup = makeButton(L"\uE81C", L"Respaldar", [this] { backupSelected(); });
-        auto btnOpen = makeButton(L"\uE838", L"Abrir respaldos", [this] { openBackups(); });
-        auto btnRefresh = makeButton(L"\uE72C", L"Actualizar", [this] { refreshWorlds(); });
-        auto btnConfig = makeButton(L"\uE713", L"Configuracion", [this] { showConfig(); });
+        auto btnBackup = makeButton(L"\uE81C", tr("srv.backupbtn"), [this] { backupSelected(); });
+        auto btnOpen = makeButton(L"\uE838", tr("srv.openbackups"), [this] { openBackups(); });
+        auto btnRefresh = makeButton(L"\uE72C", tr("srv.refresh"), [this] { refreshWorlds(); });
+        auto btnConfig = makeButton(L"\uE713", tr("srv.config"), [this] { showConfig(); });
 
-        auto btnNew = makeButton(L"\uE710", L"Mundo nuevo", [this] { showNewWorld(); });
+        auto btnNew = makeButton(L"\uE710", tr("srv.newworld"), [this] { showNewWorld(); });
         btnConfig.HorizontalAlignment(HorizontalAlignment::Stretch);
         buttons.Children().Append(btnStart);
         buttons.Children().Append(columns({btnBackup, btnOpen}));
@@ -262,21 +262,21 @@ struct ServerPage {
         // Acciones del servidor
         StackPanel actions;
         actions.Spacing(12);
-        actions.Children().Append(heading(L"Servidor"));
+        actions.Children().Append(heading(tr("srv.server")));
 
         VariableSizedWrapGrid quick;
         quick.Orientation(Orientation::Horizontal);
         quick.ItemWidth(132);
         quick.ItemHeight(40);
-        auto bSave = makeButton(L"\uE74E", L"Guardar", [this] { sendCommand(L"save", L"Guardando el mundo."); });
-        auto bBackup = makeButton(L"\uE81C", L"Respaldo", [this] { backupRunning(); });
-        auto bPlayers = makeButton(L"\uE716", L"Jugadores", [this] {
-            sendCommand(L"playing", L"Lista de jugadores enviada a la ventana del servidor.");
+        auto bSave = makeButton(L"\uE74E", tr("common.save"), [this] { sendCommand(L"save", tr("srv.saving")); });
+        auto bBackup = makeButton(L"\uE81C", tr("srv.backup"), [this] { backupRunning(); });
+        auto bPlayers = makeButton(L"\uE716", tr("srv.playersbtn"), [this] {
+            sendCommand(L"playing", tr("srv.playerssent"));
         });
-        auto bDay = makeButton(L"\uE706", L"Dia", [this] { sendCommand(L"dawn", L"Ahora es de dia."); });
-        auto bNight = makeButton(L"\uE708", L"Noche", [this] { sendCommand(L"dusk", L"Ahora es de noche."); });
-        auto bConsole = makeButton(L"\uE756", L"Ver consola", [this] { showServerConsole(); });
-        auto bStop = makeButton(L"\uE71A", L"Parar", [this] { stopServer(); });
+        auto bDay = makeButton(L"\uE706", tr("srv.day"), [this] { sendCommand(L"dawn", tr("srv.nowday")); });
+        auto bNight = makeButton(L"\uE708", tr("srv.night"), [this] { sendCommand(L"dusk", tr("srv.nownight")); });
+        auto bConsole = makeButton(L"\uE756", tr("srv.showconsole"), [this] { showServerConsole(); });
+        auto bStop = makeButton(L"\uE71A", tr("srv.stop"), [this] { stopServer(); });
         for (auto const& b : {bSave, bBackup, bPlayers, bDay, bNight, bConsole, bStop}) {
             b.HorizontalAlignment(HorizontalAlignment::Stretch);
             b.Margin(ThicknessHelper::FromLengths(0, 0, 8, 8));
@@ -285,21 +285,21 @@ struct ServerPage {
         actions.Children().Append(quick);
 
         txtSay = TextBox();
-        txtSay.PlaceholderText(L"Mensaje para todos los jugadores");
+        txtSay.PlaceholderText(tr("srv.saymsg"));
         std::function<void()> say = [this] {
             auto msg = trim(std::wstring(txtSay.Text()));
             if (msg.empty()) return;
             txtSay.Text(L"");
-            sendCommand(L"say " + msg, L"Mensaje: " + msg);
+            sendCommand(L"say " + msg, tr("srv.said") + msg);
         };
-        auto bSay = makeButton(L"\uE724", L"Decir", say);
+        auto bSay = makeButton(L"\uE724", tr("srv.say"), say);
         onEnter(txtSay, say);
         actions.Children().Append(inputRow(txtSay, {bSay}));
 
         txtPlayer = TextBox();
-        txtPlayer.PlaceholderText(L"Nombre del jugador");
-        auto bKick = makeButton(L"\uE8F8", L"Expulsar", [this] { playerCommand(L"kick", L"Expulsado: "); });
-        auto bBan = makeButton(L"\uE733", L"Banear", [this] { confirmBan(); });
+        txtPlayer.PlaceholderText(tr("srv.playername"));
+        auto bKick = makeButton(L"\uE8F8", tr("srv.kick"), [this] { playerCommand(L"kick", tr("srv.kicked")); });
+        auto bBan = makeButton(L"\uE733", tr("srv.ban"), [this] { confirmBan(); });
         actions.Children().Append(inputRow(txtPlayer, {bKick, bBan}));
 
         auto actionsCard = card(actions);
@@ -322,7 +322,7 @@ struct ServerPage {
         h1.Width(GridLengthHelper::Auto());
         head.ColumnDefinitions().Append(h0);
         head.ColumnDefinitions().Append(h1);
-        head.Children().Append(heading(L"Consola"));
+        head.Children().Append(heading(tr("srv.console")));
         playersText = TextBlock();
         playersText.VerticalAlignment(VerticalAlignment::Center);
         playersText.Opacity(0.8);
@@ -361,7 +361,7 @@ struct ServerPage {
         prompt.Children().Append(caret);
         txtCmd = TextBox();
         txtCmd.FontFamily(Media::FontFamily(L"Cascadia Mono, Consolas"));
-        txtCmd.PlaceholderText(L"Comando del servidor (help, playing, time, motd...)");
+        txtCmd.PlaceholderText(tr("srv.cmdhint"));
         std::function<void()> raw = [this] {
             auto c = trim(std::wstring(txtCmd.Text()));
             if (c.empty()) return;
@@ -371,7 +371,7 @@ struct ServerPage {
         onEnter(txtCmd, raw);
         Grid::SetColumn(txtCmd, 1);
         prompt.Children().Append(txtCmd);
-        auto bCmd = makeButton(L"\uE724", L"Enviar", raw);
+        auto bCmd = makeButton(L"\uE724", tr("srv.send"), raw);
         Grid::SetColumn(bCmd, 2);
         prompt.Children().Append(bCmd);
         Grid::SetRow(prompt, 2);
@@ -393,31 +393,31 @@ struct ServerPage {
         bool stopped = s == State::Stopped;
         for (auto& c : stoppedOnly) c.IsEnabled(stopped);
         for (auto& c : runningOnly) c.IsEnabled(s == State::Ready || s == State::Loading);
-        std::wstring where = L"Puerto " + std::to_wstring(cfg.port);
+        std::wstring where = tr("srv.port") + std::to_wstring(cfg.port);
         switch (s) {
             case State::Stopped:
                 status.Severity(InfoBarSeverity::Informational);
-                status.Title(L"Detenido");
-                status.Message(L"Elige un mundo y pulsa Iniciar servidor.");
+                status.Title(tr("srv.stopped"));
+                status.Message(tr("srv.pickworld"));
                 break;
             case State::Loading:
                 status.Severity(InfoBarSeverity::Warning);
-                status.Title(L"Cargando...");
-                status.Message(server.world().stem().wstring() + L"  -  cargando mods y mundo (1-2 min).");
+                status.Title(tr("srv.loading"));
+                status.Message(server.world().stem().wstring() + tr("srv.loadingmsg"));
                 break;
             case State::Ready: {
                 status.Severity(InfoBarSeverity::Success);
-                status.Title(L"En linea");
-                std::wstring how = cfg.connection == L"steam-friends"  ? L"Amigos: Steam > Unirse a la partida.  "
-                                   : cfg.connection == L"steam-private" ? L"Invita a tus amigos desde Steam.  "
-                                                                        : L"Amigos: tu IP publica, " + where + L".  ";
+                status.Title(tr("srv.online"));
+                std::wstring how = cfg.connection == L"steam-friends"  ? tr("srv.howfriends")
+                                   : cfg.connection == L"steam-private" ? tr("srv.howprivate")
+                                                                        : tr("srv.howip") + where + L".  ";
                 status.Message(server.world().stem().wstring() + L"  -  " + how + L"Tu: IP 127.0.0.1, " + where + L".");
                 break;
             }
             case State::Stopping:
                 status.Severity(InfoBarSeverity::Warning);
-                status.Title(L"Cerrando...");
-                status.Message(L"Guardando el mundo y cerrando el servidor.");
+                status.Title(tr("srv.closing"));
+                status.Message(tr("srv.closingmsg"));
                 break;
         }
     }
@@ -471,7 +471,7 @@ struct ServerPage {
             pending.emplace_back(worlds[i], iconHolder, name, tags);
         }
         worldList.SelectedIndex(select);
-        if (worlds.empty()) log(L"No hay mundos en este perfil. Usa Mundo nuevo para crear uno.");
+        if (worlds.empty()) log(tr("srv.noworlds"));
 
         // Datos e iconos en segundo plano (lee la cabecera de cada .wld y las texturas del juego).
         runInBackground(
@@ -502,15 +502,15 @@ struct ServerPage {
     void startServer() {
         fs::path world = selectedWorld();
         if (world.empty()) {
-            log(L"Primero elige un mundo de la lista.");
+            log(tr("srv.pickfirst"));
             return;
         }
         cfg.lastWorld = world.stem().wstring();
         saveConfig(cfg);
         // El respaldo de un mundo grande tarda: en segundo plano, y luego se arranca.
         setState(State::Loading);
-        status.Title(L"Respaldando...");
-        status.Message(L"Copiando " + world.stem().wstring() + L" a Respaldos antes de iniciar.");
+        status.Title(tr("srv.backingup"));
+        status.Message(tr("srv.copying") + world.stem().wstring() + tr("srv.tobackups"));
         background([this, world] {
             backupWorld(world, cfg.keepBackups);
             ui([this, world] {
@@ -525,7 +525,7 @@ struct ServerPage {
         if (profile) {
             opts.saveDir = profile->dir;
             if (profile->incomplete)
-                log(L"Ojo: a esta instancia le faltan mods (" + joinNames(profile->missingMods) + L"). Usa Reparar en Modpacks.");
+                log(tr("srv.missingmods") + joinNames(profile->missingMods) + tr("srv.userepair"));
         }
         runningSaveDir = opts.saveDir;
 
@@ -540,7 +540,7 @@ struct ServerPage {
         server.onStarted = [this] {
             ui([this] {
                 setState(State::Ready);
-                log(L"Servidor listo: ya se puede entrar.");
+                log(tr("srv.readyjoin"));
             });
         };
         server.onExited = [this] { ui([this] { serverExited(); }); };
@@ -550,13 +550,13 @@ struct ServerPage {
             return;
         }
         setState(State::Loading);
-        log(L"Iniciando " + opts.world.stem().wstring() + (profile ? L" (" + profile->name + L")" : std::wstring()) + L". La consola del servidor queda minimizada en la barra de tareas.");
+        log(tr("srv.starting") + opts.world.stem().wstring() + (profile ? L" (" + profile->name + L")" : std::wstring()) + tr("srv.minimized"));
 
         if (cfg.autosaveMinutes > 0) {
             autosaveTimer = queue.CreateTimer();
             autosaveTimer.Interval(std::chrono::minutes(cfg.autosaveMinutes));
             autosaveTimer.Tick([this](auto&&, auto&&) {
-                if (state == State::Ready) sendCommand(L"save", L"Autoguardado.");
+                if (state == State::Ready) sendCommand(L"save", tr("srv.autosave"));
             });
             autosaveTimer.Start();
         }
@@ -569,10 +569,10 @@ struct ServerPage {
         updatePlayers();
         if (!enabledBefore.empty() && readFile(enabledJsonPath(runningSaveDir)) != enabledBefore) {
             writeFile(enabledJsonPath(runningSaveDir), enabledBefore);
-            log(L"El servidor cambio tu lista de mods activados (algun mod fallo al cargar); la deje como estaba.");
+            log(tr("srv.enabledrestored"));
         }
         setState(State::Stopped);
-        log(L"El servidor se cerro.");
+        log(tr("srv.closed"));
         refreshWorlds();
         if (afterStop) {
             auto fn = std::move(afterStop);
@@ -591,7 +591,7 @@ struct ServerPage {
     void playerCommand(const std::wstring& cmd, const std::wstring& note) {
         auto name = trim(std::wstring(txtPlayer.Text()));
         if (name.empty()) {
-            log(L"Escribe el nombre del jugador.");
+            log(tr("srv.typename"));
             return;
         }
         sendCommand(cmd + L" " + name, note + name);
@@ -600,17 +600,17 @@ struct ServerPage {
     fire_and_forget confirmBan() {
         auto name = trim(std::wstring(txtPlayer.Text()));
         if (name.empty()) {
-            log(L"Escribe el nombre del jugador.");
+            log(tr("srv.typename"));
             co_return;
         }
         ContentDialog d;
         d.XamlRoot(root.XamlRoot());
-        d.Title(box_value(L"Banear a " + name));
-        d.Content(box_value(L"No podra volver a entrar a este servidor. Para quitar el ban hay que editar banlist.txt en la carpeta de tModLoader."));
-        d.PrimaryButtonText(L"Banear");
-        d.CloseButtonText(L"Cancelar");
+        d.Title(box_value(tr("srv.banwho") + name));
+        d.Content(box_value(tr("srv.banmsg")));
+        d.PrimaryButtonText(tr("srv.ban"));
+        d.CloseButtonText(tr("common.cancel"));
         d.DefaultButton(ContentDialogButton::Close);
-        if (co_await showDialog(d) == ContentDialogResult::Primary) playerCommand(L"ban", L"Baneado: ");
+        if (co_await showDialog(d) == ContentDialogResult::Primary) playerCommand(L"ban", tr("srv.banned"));
     }
 
     void backupRunning() {
@@ -623,7 +623,7 @@ struct ServerPage {
     void backupSelected() {
         fs::path world = selectedWorld();
         if (world.empty()) {
-            log(L"Primero elige un mundo de la lista.");
+            log(tr("srv.pickfirst"));
             return;
         }
         if (server.running() && world == server.world()) {
@@ -636,7 +636,7 @@ struct ServerPage {
     void stopServer() {
         if (!server.running() || state == State::Stopping) return;
         setState(State::Stopping);
-        log(L"Guardando y cerrando el servidor...");
+        log(tr("srv.stopping"));
         background([this] {
             server.send(L"exit");
             if (!server.waitExit(240000)) ui([this] { askForceKill(); });
@@ -646,10 +646,10 @@ struct ServerPage {
     fire_and_forget askForceKill() {
         ContentDialog d;
         d.XamlRoot(root.XamlRoot());
-        d.Title(box_value(L"El servidor no responde"));
-        d.Content(box_value(L"Lleva 4 minutos sin cerrarse. Si lo fuerzas, se pierde lo que no se haya guardado. Revisa la ventana del servidor antes."));
-        d.PrimaryButtonText(L"Forzar cierre");
-        d.CloseButtonText(L"Seguir esperando");
+        d.Title(box_value(tr("srv.noresp")));
+        d.Content(box_value(tr("srv.norespmsg")));
+        d.PrimaryButtonText(tr("srv.force"));
+        d.CloseButtonText(tr("srv.keepwaiting"));
         d.DefaultButton(ContentDialogButton::Close);
         if (co_await showDialog(d) == ContentDialogResult::Primary) {
             server.kill();
@@ -669,7 +669,7 @@ struct ServerPage {
             ShowWindow(h, SW_RESTORE);
             SetForegroundWindow(h);
         } else {
-            log(L"No encontre la ventana del servidor; buscala en la barra de tareas.");
+            log(tr("srv.nowindow"));
         }
     }
 
@@ -678,7 +678,7 @@ struct ServerPage {
         p.Spacing(12);
         p.MinWidth(380);
 
-        auto numberBox = [](const wchar_t* header, int value, int min, int max) {
+        auto numberBox = [](const std::wstring& header, int value, int min, int max) {
             NumberBox n;
             n.Header(box_value(header));
             n.Value(value);
@@ -687,33 +687,33 @@ struct ServerPage {
             n.SpinButtonPlacementMode(NumberBoxSpinButtonPlacementMode::Compact);
             return n;
         };
-        auto nPort = numberBox(L"Puerto", cfg.port, 1, 65535);
-        auto nPlayers = numberBox(L"Maximo de jugadores", cfg.maxPlayers, 1, 255);
-        auto nAutosave = numberBox(L"Autoguardado cada (minutos, 0 = apagado)", cfg.autosaveMinutes, 0, 240);
-        auto nBackups = numberBox(L"Respaldos a guardar por mundo", cfg.keepBackups, 1, 100);
+        auto nPort = numberBox(tr("cfg.port"), cfg.port, 1, 65535);
+        auto nPlayers = numberBox(tr("cfg.maxplayers"), cfg.maxPlayers, 1, 255);
+        auto nAutosave = numberBox(tr("cfg.autosave"), cfg.autosaveMinutes, 0, 240);
+        auto nBackups = numberBox(tr("cfg.backups"), cfg.keepBackups, 1, 100);
 
         TextBox tPass;
-        tPass.Header(box_value(L"Contrasena (vacio = sin contrasena)"));
+        tPass.Header(box_value(tr("cfg.password")));
         tPass.Text(cfg.password);
 
         ComboBox cLobby;
-        cLobby.Header(box_value(L"Conexion"));
+        cLobby.Header(box_value(tr("cfg.connection")));
         cLobby.HorizontalAlignment(HorizontalAlignment::Stretch);
         const wchar_t* lobbies[] = {L"steam-friends", L"steam-private", L"ip"};
-        const wchar_t* lobbyNames[] = {L"Steam: tus amigos pueden unirse (sin abrir puertos)",
-                                       L"Steam: privado, solo invitados (sin abrir puertos)",
-                                       L"IP directa (puede requerir abrir el puerto)"};
+        const wchar_t* lobbyNames[] = {tr("cfg.steamfriends").c_str(),
+                                       tr("cfg.steamprivate").c_str(),
+                                       tr("cfg.ip").c_str()};
         for (int i = 0; i < 3; i++) {
             cLobby.Items().Append(box_value(lobbyNames[i]));
             if (cfg.connection == lobbies[i]) cLobby.SelectedIndex(i);
         }
 
         TextBox tPath;
-        tPath.Header(box_value(L"Carpeta de tModLoader"));
+        tPath.Header(box_value(tr("cfg.tmlfolder")));
         tPath.Text(cfg.tmlPath);
 
         ToggleSwitch tPrio;
-        tPrio.Header(box_value(L"Prioridad alta para el servidor"));
+        tPrio.Header(box_value(tr("cfg.priority")));
         tPrio.IsOn(cfg.highPriority);
 
         for (UIElement e : std::initializer_list<UIElement>{cLobby, nPort, nPlayers, tPass, tPrio, nAutosave, nBackups, tPath})
@@ -724,10 +724,10 @@ struct ServerPage {
 
         ContentDialog d;
         d.XamlRoot(root.XamlRoot());
-        d.Title(box_value(L"Configuracion"));
+        d.Title(box_value(tr("srv.config")));
         d.Content(sv);
-        d.PrimaryButtonText(L"Guardar");
-        d.CloseButtonText(L"Cancelar");
+        d.PrimaryButtonText(tr("common.save"));
+        d.CloseButtonText(tr("common.cancel"));
         d.DefaultButton(ContentDialogButton::Primary);
         if (co_await showDialog(d) != ContentDialogResult::Primary) co_return;
 
@@ -745,7 +745,7 @@ struct ServerPage {
         auto path = trim(std::wstring(tPath.Text()));
         if (!path.empty()) cfg.tmlPath = path;
         saveConfig(cfg);
-        log(L"Configuracion guardada.");
+        log(tr("cfg.saved"));
         setState(state);
     }
 
@@ -763,10 +763,10 @@ struct ServerPage {
         instances = listInstances();
         loadingProfiles = true;
         profileBox.Items().Clear();
-        profileBox.Items().Append(box_value(L"Mi tModLoader"));
+        profileBox.Items().Append(box_value(tr("srv.myprofile")));
         int select = 0;
         for (size_t i = 0; i < instances.size(); i++) {
-            profileBox.Items().Append(box_value(instances[i].name + (instances[i].incomplete ? L"  (incompleta)" : L"")));
+            profileBox.Items().Append(box_value(instances[i].name + (instances[i].incomplete ? tr("srv.incomplete") : L"")));
             if (profile && instances[i].dir == profile->dir) {
                 select = (int)i + 1;
                 profile = instances[i];  // datos al dia (p. ej. tras Reparar o Actualizar)
@@ -788,7 +788,7 @@ struct ServerPage {
     // Desde Modpacks ("Hostear"): cambia al perfil de esa instancia.
     void selectProfile(const std::optional<Instance>& inst) {
         if (server.running()) {
-            log(L"Para hostear otra instancia primero para el servidor actual.");
+            log(tr("srv.stopbeforehost"));
             return;
         }
         profile = inst;
@@ -808,41 +808,41 @@ struct ServerPage {
         p.Spacing(12);
         p.MinWidth(360);
         TextBox tName;
-        tName.Header(box_value(L"Nombre del mundo"));
+        tName.Header(box_value(tr("nw.name")));
         ComboBox cSize;
-        cSize.Header(box_value(L"Tamano"));
+        cSize.Header(box_value(tr("nw.size")));
         cSize.HorizontalAlignment(HorizontalAlignment::Stretch);
-        for (auto t : {L"Pequeno", L"Mediano", L"Grande"}) cSize.Items().Append(box_value(t));
+        for (auto t : {tr("world.size.small").c_str(), tr("world.size.medium").c_str(), tr("world.size.large").c_str()}) cSize.Items().Append(box_value(t));
         cSize.SelectedIndex(1);
         ComboBox cDiff;
-        cDiff.Header(box_value(L"Dificultad"));
+        cDiff.Header(box_value(tr("nw.difficulty")));
         cDiff.HorizontalAlignment(HorizontalAlignment::Stretch);
-        for (auto t : {L"Clasico", L"Experto", L"Maestro", L"Viaje"}) cDiff.Items().Append(box_value(t));
+        for (auto t : {tr("world.mode.0").c_str(), tr("world.mode.1").c_str(), tr("world.mode.2").c_str(), tr("world.mode.3").c_str()}) cDiff.Items().Append(box_value(t));
         cDiff.SelectedIndex(1);
         TextBlock note;
-        note.Text(L"Se crea al iniciar el servidor (con muchos mods puede tardar varios minutos).");
+        note.Text(tr("nw.note"));
         note.TextWrapping(TextWrapping::Wrap);
         note.Opacity(0.7);
         for (UIElement e : std::initializer_list<UIElement>{tName, cSize, cDiff, note}) p.Children().Append(e);
 
         ContentDialog d;
         d.XamlRoot(root.XamlRoot());
-        d.Title(box_value(L"Mundo nuevo" + (profile ? L" en " + profile->name : std::wstring())));
+        d.Title(box_value(tr("srv.newworld") + (profile ? L" en " + profile->name : std::wstring())));
         d.Content(p);
-        d.PrimaryButtonText(L"Crear e iniciar servidor");
-        d.CloseButtonText(L"Cancelar");
+        d.PrimaryButtonText(tr("nw.create"));
+        d.CloseButtonText(tr("common.cancel"));
         d.DefaultButton(ContentDialogButton::Primary);
         if (co_await showDialog(d) != ContentDialogResult::Primary) co_return;
 
         std::wstring name = trim(std::wstring(tName.Text()));
         if (name.empty()) {
-            log(L"Escribe un nombre para el mundo.");
+            log(tr("nw.typename"));
             co_return;
         }
         fs::path file = profileWorldsDir() / (safeFolderName(name) + L".wld");
         std::error_code ec;
         if (fs::exists(file, ec)) {
-            log(L"Ya existe un mundo llamado " + file.stem().wstring() + L".");
+            log(tr("nw.exists") + file.stem().wstring() + L".");
             co_return;
         }
         fs::create_directories(file.parent_path(), ec);

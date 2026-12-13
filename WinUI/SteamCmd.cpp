@@ -1,4 +1,5 @@
 #include "corepch.h"
+#include "Strings.h"
 #include "SteamCmd.h"
 
 #include <urlmon.h>
@@ -115,27 +116,27 @@ bool ensureSteamCmd(Progress progress, std::wstring* error) {
 
     fs::create_directories(dir, ec);
     if (!fs::exists(exe, ec)) {
-        report(0.0, L"Descargando SteamCMD (Valve)...");
+        report(0.0, tr("lg.dlsteamcmd"));
         fs::path zip = dir / L"steamcmd.zip";
         if (FAILED(URLDownloadToFileW(nullptr, kSteamCmdUrl, zip.c_str(), 0, nullptr))) {
-            if (error) *error = L"No pude descargar SteamCMD. Revisa tu conexion a internet.";
+            if (error) *error = tr("lg.dlsteamcmdfail");
             return false;
         }
         bool unzipped = unzipTo(zip, dir);
         fs::remove(zip, ec);
         if (!unzipped || !fs::exists(exe, ec)) {
-            if (error) *error = L"No pude descomprimir SteamCMD.";
+            if (error) *error = tr("lg.unzipsteamcmdfail");
             return false;
         }
     }
-    report(0.3, L"Actualizando SteamCMD (solo la primera vez, puede tardar)...");
+    report(0.3, tr("lg.updsteamcmd"));
     std::string out;
     runCapture(L"\"" + exe.wstring() + L"\" +quit", dir, kBatchTimeoutMs, out, nullptr);
     if (!fs::exists(dir / L"package", ec)) {
-        if (error) *error = L"SteamCMD no termino de actualizarse.";
+        if (error) *error = tr("lg.steamcmdnotupd");
         return false;
     }
-    report(1.0, L"SteamCMD listo");
+    report(1.0, tr("lg.steamcmdready"));
     return true;
 }
 
@@ -182,7 +183,7 @@ DownloadResult downloadWorkshopItems(const std::vector<std::wstring>& ids, Progr
                 std::wstring wid(winrt::to_hstring(id));
                 succeeded.insert(wid);
                 done.insert(wid);
-                report(L"Descargado " + wid);
+                report(tr("lg.downloaded") + wid);
             });
             for (auto& id : batch) {
                 fs::path item = content / id;
@@ -191,10 +192,10 @@ DownloadResult downloadWorkshopItems(const std::vector<std::wstring>& ids, Progr
             }
         }
         pending = stillFailing;
-        if (!pending.empty() && attempt < 2) report(L"Reintentando " + std::to_wstring(pending.size()) + L" mods...");
+        if (!pending.empty() && attempt < 2) report(tr("lg.retrying") + std::to_wstring(pending.size()) + L" mods...");
     }
     result.failed = pending;
     for (auto& id : ids) done.insert(id);
-    report(g_cancel ? L"Descargas canceladas" : L"Descargas terminadas");
+    report(g_cancel ? tr("lg.dlcancelled") : tr("lg.dlfinished"));
     return result;
 }
