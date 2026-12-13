@@ -111,6 +111,8 @@
     <ClInclude Include="ServerPage.h" />
     <ClInclude Include="ModpacksPage.h" />
     <ClInclude Include="FileAssoc.h" />
+    <ClInclude Include="Strings.h" />
+    <None Include="StringTable.inl" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Core.cpp">
@@ -142,6 +144,9 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="FileAssoc.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Strings.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
   </ItemGroup>

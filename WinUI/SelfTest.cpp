@@ -13,6 +13,7 @@
 #include "Instances.h"
 #include "Launch.h"
 #include "FileAssoc.h"
+#include "Strings.h"
 #include <algorithm>
 #include <iterator>
 
@@ -793,4 +794,31 @@ TEST(assoc_args) {
     wchar_t up[] = L"C:\\x\\PACK.TMPACK";
     wchar_t* argv3[] = {a0, up};
     CHECK(tmpackFromArgs(2, argv3).has_value(), L"la extension deberia ignorar mayusculas");
+}
+
+// ---------------------------------------------------------------- Launcher v1 / Task 1: idiomas
+
+TEST(i18n_complete) {
+    auto keys = allKeys();
+    CHECK(keys.size() >= 10, std::to_wstring(keys.size()));
+    for (auto k : keys)
+        for (Lang l : {Lang::Es, Lang::En, Lang::Ja}) {
+            std::wstring text = trIn(k, l);
+            std::wstring wk(k, k + strlen(k));
+            CHECK(!text.empty() && text != wk, L"falta traduccion de " + wk);
+        }
+}
+
+TEST(i18n_format_and_codes) {
+    setLanguage(Lang::Es);
+    CHECK(tr("app.title") == L"Terraria Custom Launcher", tr("app.title"));
+    CHECK(trf("test.format", {L"Ana", L"3"}) == L"Ana tiene 3", trf("test.format", {L"Ana", L"3"}));
+    setLanguage(Lang::Ja);
+    CHECK(tr("nav.server") == L"サーバー", tr("nav.server"));
+    CHECK(tr("no.existe") == L"no.existe", L"una clave inexistente debe devolver la clave");
+    CHECK(languageFromCode(L"ja") == Lang::Ja && languageFromCode(L"es") == Lang::Es && languageFromCode(L"en") == Lang::En,
+          L"codigos");
+    CHECK(languageCode(Lang::Ja) == L"ja", languageCode(Lang::Ja));
+    CHECK(languageFromCode(L"") == systemLanguage(), L"vacio = idioma del sistema");
+    setLanguage(Lang::Es);
 }
