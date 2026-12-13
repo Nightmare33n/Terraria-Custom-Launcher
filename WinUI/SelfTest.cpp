@@ -18,6 +18,7 @@
 #include "Updater.h"
 #include "Xnb.h"
 #include "GameFiles.h"
+#include "GameArt.h"
 #include <algorithm>
 #include <iterator>
 
@@ -1064,4 +1065,58 @@ TEST(gamefiles_players) {
     }
     CHECK(n > 0, L"no hay personajes");
     CHECK(!readPlayerInfo(mainModsDir() / L"enabled.json").has_value(), L"acepto un archivo que no es personaje");
+}
+
+// ---------------------------------------------------------------- Launcher v1 / Task 8: imagenes
+
+TEST(art_world_icons) {
+    WorldInfo w;
+    CHECK(worldIconName(w) == L"IconCorruption", worldIconName(w));
+    w.crimson = true;
+    CHECK(worldIconName(w) == L"IconCrimson", worldIconName(w));
+    w.hardMode = true;
+    CHECK(worldIconName(w) == L"IconHallowCrimson", worldIconName(w));
+    w.forTheWorthy = true;
+    CHECK(worldIconName(w) == L"IconHallowCrimsonFTW", worldIconName(w));
+    WorldInfo d;
+    d.drunk = true;
+    CHECK(worldIconName(d) == L"IconCorruptionCrimson", worldIconName(d));
+    WorldInfo z;
+    z.zenith = true;
+    CHECK(worldIconName(z) == L"IconEverything", worldIconName(z));
+    WorldInfo nt;
+    nt.noTraps = true;
+    CHECK(worldIconName(nt) == L"IconCorruptionTraps", worldIconName(nt));
+    // Todos los nombres posibles existen en la instalacion de Terraria
+    for (auto name : {L"IconCorruption", L"IconHallowCrimsonFTW", L"IconCorruptionCrimson", L"IconEverything", L"IconCrimsonTraps"})
+        CHECK(fs::exists(terrariaImagesDir() / L"UI" / (std::wstring(name) + L".xnb")), name);
+    auto t = renderWorldIcon(w, 2);
+    CHECK(t && t->width >= 32 && t->height >= 32, L"no se dibujo el icono");
+    auto png = cachedPng(L"zztest-icon", t);
+    CHECK(png && fs::exists(*png), L"no se guardo en cache");
+    CHECK(png && png->parent_path() == artCacheDir(), L"cache en otra carpeta");
+}
+
+TEST(art_player_portrait) {
+    PlayerInfo p;
+    p.name = L"Prueba";
+    p.hair = 0;
+    p.skinVariant = 0;
+    p.hairColor = {215, 90, 55};
+    p.skinColor = {255, 125, 90};
+    p.eyeColor = {105, 90, 75};
+    p.shirtColor = {175, 165, 140};
+    p.underShirtColor = {160, 180, 215};
+    p.pantsColor = {255, 230, 175};
+    p.shoeColor = {160, 105, 60};
+    auto t = renderPlayerPortrait(p, 3);
+    CHECK(t && t->width == 120 && t->height == 162, t ? std::to_wstring(t->width) + L"x" + std::to_wstring(t->height) : L"no se dibujo");
+    if (!t) return;
+    size_t opaque = 0;
+    for (size_t i = 3; i < t->rgba.size(); i += 4) opaque += t->rgba[i] > 0;
+    CHECK(opaque > 1000, L"retrato casi vacio");
+    auto png = cachedPng(L"zztest-portrait", t);
+    CHECK(png && fs::exists(*png), L"no se guardo");
+    p.skinVariant = 99;  // variante inexistente: no debe romper
+    CHECK(!renderPlayerPortrait(p, 3) || true, L"");
 }
