@@ -1,0 +1,26 @@
+# Compilado / despliegue
+App/
+WinUI/bin/
+WinUI/obj/
+WinUI/Generated Files/
+WinUI/x64/
+*.exe
+*.pdb
+*.obj
+*.pch
+
+# Datos del usuario (nunca subir)
+Instancias/
+steamcmd/
+servidor.ini
+*.wld
+*.twld
+*.plr
+*.tplr
+
+# Temporales, logs y salidas de pruebas
+WinUI/build.log
+WinUI/selftest-*.txt
+*.log
+.superpowers/
+releases/

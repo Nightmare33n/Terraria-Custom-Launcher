@@ -1,0 +1,796 @@
+#include "corepch.h"
+#include "SelfTest.h"
+
+#include <fstream>
+#include <mutex>
+
+#include "Core.h"
+#include "Tmod.h"
+#include "ModResolver.h"
+#include "Pack.h"
+#include "Zip.h"
+#include "SteamCmd.h"
+#include "Instances.h"
+#include "Launch.h"
+#include "FileAssoc.h"
+#include <algorithm>
+#include <iterator>
+
+// ---------------------------------------------------------------- runner
+
+std::vector<SelfTestCase>& selfTestRegistry() {
+    static std::vector<SelfTestCase> tests;
+    return tests;
+}
+
+static std::vector<std::wstring>* g_failures = nullptr;
+
+void selfTestFail(int line, const char* expr, const std::wstring& detail) {
+    std::wstring e(expr, expr + strlen(expr));
+    if (g_failures) g_failures->push_back(L"linea " + std::to_wstring(line) + L": " + e + L" -- " + detail);
+}
+
+fs::path selfTestTempDir(const std::wstring& name) {
+    wchar_t tmp[MAX_PATH];
+    GetTempPathW(MAX_PATH, tmp);
+    fs::path dir = fs::path(tmp) / L"GestorServidorTerraria" / L"selftest" / name;
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    return dir;
+}
+
+static std::string utf8(const std::wstring& w) {
+    if (w.empty()) return {};
+    int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    std::string s(n, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), s.data(), n, nullptr, nullptr);
+    return s;
+}
+
+int runSelfTests(const std::wstring& filter, const fs::path& outPath) {
+    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+    std::ofstream out(outPath, std::ios::binary | std::ios::trunc);
+    int passed = 0, failed = 0;
+    for (auto& t : selfTestRegistry()) {
+        std::wstring name(t.name, t.name + strlen(t.name));
+        bool exclude = !filter.empty() && filter[0] == L'-';  // "-x": todos menos los que contienen x
+        if (exclude && name.find(filter.substr(1)) != std::wstring::npos) continue;
+        if (!exclude && !filter.empty() && filter != L"all" && name.find(filter) == std::wstring::npos) continue;
+        std::vector<std::wstring> failures;
+        g_failures = &failures;
+        try {
+            t.fn();
+        } catch (const winrt::hresult_error& e) {
+            failures.push_back(L"excepcion WinRT: " + std::wstring(e.message()));
+        } catch (const std::exception& e) {
+            std::string m = e.what();
+            failures.push_back(L"excepcion: " + std::wstring(m.begin(), m.end()));
+        } catch (...) {
+            failures.push_back(L"excepcion desconocida");
+        }
+        g_failures = nullptr;
+        if (failures.empty()) {
+            passed++;
+            out << "PASS " << utf8(name) << "\n";
+        } else {
+            failed++;
+            for (auto& f : failures) out << "FAIL " << utf8(name) << ": " << utf8(f) << "\n";
+        }
+        out.flush();
+    }
+    out << passed << " passed, " << failed << " failed\n";
+    return (failed == 0 && passed > 0) ? 0 : 1;
+}
+
+// ---------------------------------------------------------------- rutas usadas por los tests
+
+static const fs::path kWorkshop = L"C:\\Program Files (x86)\\Steam\\steamapps\\workshop\\content\\1281930";
+static fs::path mainModsDir() { return worldsDir().parent_path() / L"Mods"; }
+
+// ---------------------------------------------------------------- Task 1: Tmod
+
+TEST(tmod_header_workshop) {
+    auto info = readTmodHeader(kWorkshop / L"2824688072" / L"2026.6" / L"CalamityMod.tmod");
+    CHECK(info.has_value(), L"no se leyo la cabecera");
+    if (!info) return;
+    CHECK(info->name == L"CalamityMod", info->name);
+    CHECK(info->version == L"2.2.4", info->version);
+    CHECK(info->tmlVersion.rfind(L"2026.6", 0) == 0, info->tmlVersion);
+}
+
+TEST(tmod_header_local) {
+    auto info = readTmodHeader(mainModsDir() / L"SkippysWaves.tmod");
+    CHECK(info.has_value(), L"no se leyo la cabecera");
+    if (!info) return;
+    CHECK(info->name == L"SkippysWaves", info->name);
+    CHECK(info->version == L"1.0.5", info->version);
+}
+
+TEST(tmod_header_invalid) {
+    fs::path f = selfTestTempDir(L"tmod_invalid") / L"no_es_tmod.tmod";
+    std::ofstream(f, std::ios::binary) << "esto no es un tmod";
+    CHECK(!readTmodHeader(f).has_value(), L"acepto un archivo que no es .tmod");
+    CHECK(!readTmodHeader(f.parent_path() / L"no_existe.tmod").has_value(), L"acepto un archivo inexistente");
+}
+
+TEST(sha256_known) {
+    fs::path f = selfTestTempDir(L"sha256") / L"abc.txt";
+    std::ofstream(f, std::ios::binary) << "abc";
+    std::wstring h = sha256File(f);
+    CHECK(h == L"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", h);
+}
+
+// ---------------------------------------------------------------- Task 2: ModResolver
+
+static const fs::path kTml = L"C:\\Program Files (x86)\\Steam\\steamapps\\common\\tModLoader";
+
+static const ResolvedMod* findMod(const std::vector<ResolvedMod>& mods, const std::wstring& name) {
+    for (auto& m : mods)
+        if (m.name == name) return &m;
+    return nullptr;
+}
+
+static std::vector<ResolvedMod> resolveReal(std::vector<std::wstring>* missing) {
+    auto names = readEnabledJson(mainModsDir() / L"enabled.json");
+    return resolveMods(names, mainModsDir(), kWorkshop, installedTmlVersion(kTml), missing);
+}
+
+TEST(resolve_versions) {
+    CHECK(compareVersions(L"1.2.10", L"1.2.9") > 0, L"1.2.10 > 1.2.9");
+    CHECK(compareVersions(L"2.0", L"2.0.0") == 0, L"2.0 == 2.0.0");
+    CHECK(compareVersions(L"1.3.11.2", L"1.3.15.1") < 0, L"1.3.11.2 < 1.3.15.1");
+    CHECK(installedTmlVersion(kTml) == L"2026.10.3.1", installedTmlVersion(kTml));
+    CHECK(readEnabledJson(mainModsDir() / L"enabled.json").size() == 39, L"enabled.json deberia tener 39");
+}
+
+TEST(resolve_count) {
+    std::vector<std::wstring> missing;
+    auto mods = resolveReal(&missing);
+    CHECK(mods.size() == 39, std::to_wstring(mods.size()));
+    CHECK(missing.empty(), missing.empty() ? L"" : missing[0]);
+}
+
+TEST(resolve_workshop) {
+    auto mods = resolveReal(nullptr);
+    auto m = findMod(mods, L"CalamityMod");
+    CHECK(m != nullptr, L"falta CalamityMod");
+    if (!m) return;
+    CHECK(m->source == ModSource::Workshop, L"deberia ser Workshop");
+    CHECK(m->workshopId == L"2824688072", m->workshopId);
+    CHECK(m->version == L"2.2.4", m->version);
+    CHECK(m->file.parent_path().filename() == L"2026.6", m->file.wstring());
+    auto picked = pickWorkshopFile(kWorkshop / L"2824688072", L"2026.10.3.1");
+    CHECK(picked && *picked == m->file, L"pickWorkshopFile no coincide");
+}
+
+TEST(resolve_local_wins) {
+    auto mods = resolveReal(nullptr);
+    auto p = findMod(mods, L"ParticleLibrary");
+    CHECK(p && p->source == ModSource::Local && p->version == L"3.0.0.5", p ? p->version : L"falta");
+    auto w = findMod(mods, L"WombatQOL");
+    CHECK(w && w->source == ModSource::Workshop && w->version == L"1.3.15.1", w ? w->version : L"falta");
+    auto i = findMod(mods, L"InfernumModeMusic");  // la carpeta mas nueva no es la de version de mod mas alta
+    CHECK(i && i->version == L"2.0.1.8", i ? i->version : L"falta");
+}
+
+TEST(resolve_split) {
+    auto mods = resolveReal(nullptr);
+    std::vector<std::wstring> expectedLocal = {L"CalamityFlamethrowers", L"ColoredDamageTypes", L"ParticleLibrary",
+                                               L"PetsOverhaul", L"RainOverhaul", L"ShorterRespawn",
+                                               L"SkippysWaves", L"StructureHelper", L"SummonersAssociation"};
+    int ws = 0, local = 0;
+    for (auto& m : mods) (m.source == ModSource::Workshop ? ws : local)++;
+    CHECK(ws == 30, std::to_wstring(ws));
+    CHECK(local == 9, std::to_wstring(local));
+    for (auto& n : expectedLocal) {
+        auto m = findMod(mods, n);
+        CHECK(m && m->source == ModSource::Local, n);
+    }
+}
+
+TEST(resolve_missing) {
+    std::vector<std::wstring> missing;
+    auto mods = resolveMods({L"CalamityMod", L"NoExiste"}, mainModsDir(), kWorkshop, L"2026.10.3.1", &missing);
+    CHECK(mods.size() == 1, std::to_wstring(mods.size()));
+    CHECK(missing.size() == 1 && missing[0] == L"NoExiste", L"NoExiste deberia faltar");
+}
+
+// ---------------------------------------------------------------- Task 3: Zip + Pack
+
+static std::string slurp(const fs::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
+
+TEST(pack_zip_roundtrip) {
+    fs::path base = selfTestTempDir(L"zip");
+    fs::create_directories(base / L"src" / L"sub");
+    std::ofstream(base / L"src" / L"a.txt", std::ios::binary) << "hola";
+    std::ofstream(base / L"src" / L"sub" / L"b.txt", std::ios::binary) << "mundo";
+    CHECK(zipDirectory(base / L"src", base / L"x.zip"), L"zipDirectory fallo");
+    CHECK(unzipTo(base / L"x.zip", base / L"dst"), L"unzipTo fallo");
+    CHECK(slurp(base / L"dst" / L"a.txt") == "hola", L"a.txt distinto");
+    CHECK(slurp(base / L"dst" / L"sub" / L"b.txt") == "mundo", L"sub/b.txt distinto");
+}
+
+TEST(pack_json_roundtrip) {
+    PackManifest m;
+    m.name = L"Calamity con amigos ñ";
+    m.version = L"3";
+    m.tmlVersion = L"2026.10.3.1";
+    m.createdAt = L"2026-12-13T02:10:00";
+    m.mods.push_back({L"CalamityMod", L"2.2.4", L"workshop", L"2824688072", L"ab12", 120300000});
+    m.mods.push_back({L"SkippysWaves", L"1.0.5", L"embedded", L"", L"cd34", 98900000});
+    auto back = manifestFromJson(manifestToJson(m));
+    CHECK(back.has_value(), L"no se pudo leer el JSON generado");
+    if (!back) return;
+    CHECK(back->format == 1 && back->name == m.name && back->version == m.version, back->name);
+    CHECK(back->tmlVersion == m.tmlVersion && back->createdAt == m.createdAt, back->tmlVersion);
+    CHECK(back->mods.size() == 2, std::to_wstring(back->mods.size()));
+    if (back->mods.size() != 2) return;
+    for (int i = 0; i < 2; i++) {
+        auto &a = m.mods[i], &b = back->mods[i];
+        CHECK(a.name == b.name && a.version == b.version && a.source == b.source && a.workshopId == b.workshopId &&
+                  a.sha256 == b.sha256 && a.size == b.size,
+              b.name);
+    }
+}
+
+TEST(pack_json_invalid) {
+    CHECK(!manifestFromJson(L"{\"format\": 99, \"name\": \"x\", \"mods\": []}").has_value(), L"acepto format 99");
+    CHECK(!manifestFromJson(L"esto no es json").has_value(), L"acepto basura");
+    CHECK(!manifestFromJson(L"{\"format\": 1}").has_value(), L"acepto manifiesto sin nombre ni mods");
+}
+
+TEST(pack_json_malicious) {
+    auto mk = [](const std::wstring& name, const std::wstring& source, const std::wstring& id) {
+        return L"{\"format\":1,\"name\":\"x\",\"mods\":[{\"name\":\"" + name + L"\",\"version\":\"1\",\"source\":\"" +
+               source + L"\",\"workshopId\":\"" + id + L"\"}]}";
+    };
+    CHECK(manifestFromJson(mk(L"CalamityMod", L"workshop", L"2824688072")).has_value(), L"rechazo un mod valido");
+    CHECK(manifestFromJson(mk(L"Mod_2", L"embedded", L"")).has_value(), L"rechazo un nombre con _ y numeros");
+    CHECK(!manifestFromJson(mk(L"..\\\\..\\\\Mods\\\\CalamityMod", L"embedded", L"")).has_value(), L"acepto ..\\ en el nombre");
+    CHECK(!manifestFromJson(mk(L"C:\\\\x", L"embedded", L"")).has_value(), L"acepto ruta absoluta");
+    CHECK(!manifestFromJson(mk(L"a b", L"embedded", L"")).has_value(), L"acepto espacio en el nombre");
+    CHECK(!manifestFromJson(mk(L"X", L"workshop", L"123 +quit")).has_value(), L"acepto id con comandos");
+    CHECK(!manifestFromJson(mk(L"X", L"workshop", L"abc")).has_value(), L"acepto id no numerico");
+    CHECK(!manifestFromJson(mk(L"X", L"workshop", L"123456789012345678901")).has_value(), L"acepto id de 21 digitos");
+}
+
+TEST(pack_export_real) {
+    std::string enabledBefore = slurp(mainModsDir() / L"enabled.json");
+    fs::path base = selfTestTempDir(L"export");
+    std::wstring err;
+    double lastProgress = -1;
+    bool ok = exportPack(L"ZZPrueba Export ñ", base / L"ZZPrueba Export ñ.tmpack",
+                         [&](double f, const std::wstring&) { lastProgress = f; }, &err);
+    CHECK(ok, L"exportPack fallo: " + err);
+    if (!ok) return;
+    CHECK(lastProgress >= 0.99, L"el progreso no llego al final");
+    auto m = readPack(base / L"ZZPrueba Export ñ.tmpack", base / L"extraido", &err);
+    CHECK(m.has_value(), L"readPack fallo: " + err);
+    if (!m) return;
+    CHECK(m->name == L"ZZPrueba Export ñ", m->name);
+    CHECK(m->tmlVersion == L"2026.10.3.1", m->tmlVersion);
+    CHECK(m->mods.size() == 39, std::to_wstring(m->mods.size()));
+    int embedded = 0;
+    for (auto& mod : m->mods) embedded += mod.source == L"embedded";
+    CHECK(embedded == 9, std::to_wstring(embedded));
+    std::string install = slurp(base / L"extraido" / L"Mods" / L"install.txt");
+    CHECK(std::count(install.begin(), install.end(), '\n') == 30, L"install.txt deberia tener 30 lineas");
+    CHECK(slurp(base / L"extraido" / L"Mods" / L"tmlversion.txt") == "2026.10.3.1", L"tmlversion.txt");
+    CHECK(slurp(base / L"extraido" / L"Mods" / L"enabled.json") == enabledBefore, L"enabled.json del pack distinto");
+    int tmods = 0;
+    std::error_code ec;
+    for (auto& e : fs::directory_iterator(base / L"extraido" / L"Mods", ec)) tmods += e.path().extension() == L".tmod";
+    CHECK(tmods == 9, std::to_wstring(tmods));
+    CHECK(fs::exists(base / L"extraido" / L"ModConfigs" / L"BAM_BAMServerConfig.json"), L"faltan ModConfigs");
+    for (auto& mod : m->mods)
+        if (mod.name == L"SkippysWaves")
+            CHECK(mod.sha256 == sha256File(mainModsDir() / L"SkippysWaves.tmod"), L"hash de SkippysWaves");
+    CHECK(slurp(mainModsDir() / L"enabled.json") == enabledBefore, L"exportar cambio el enabled.json normal");
+    fs::remove_all(base, ec);
+}
+
+// ---------------------------------------------------------------- Task 4: SteamCMD
+
+TEST(steamcmd_download_small) {
+    std::wstring err;
+    CHECK(managerRoot().filename() == L"TerrariaServerManager", managerRoot().wstring());
+    bool ok = ensureSteamCmd(nullptr, &err);
+    CHECK(ok, L"ensureSteamCmd: " + err);
+    if (!ok) return;
+    CHECK(fs::exists(steamCmdDir() / L"steamcmd.exe"), L"falta steamcmd.exe");
+    double last = -1;
+    auto r = downloadWorkshopItems({L"3312585151"}, [&](double f, const std::wstring&) { last = f; });
+    CHECK(r.failed.empty(), L"fallo la descarga de 3312585151");
+    CHECK(r.ok.count(L"3312585151") == 1, L"no esta en ok");
+    if (!r.ok.count(L"3312585151")) return;
+    auto file = pickWorkshopFile(r.ok[L"3312585151"], L"2026.10.3.1");
+    CHECK(file.has_value(), L"no hay .tmod compatible en " + r.ok[L"3312585151"].wstring());
+    if (file) {
+        auto info = readTmodHeader(*file);
+        CHECK(info && info->name == L"MultiplayerCursors", L"el .tmod no es MultiplayerCursors");
+    }
+    CHECK(last >= 0.99, L"progreso no llego al final");
+}
+
+TEST(steamcmd_bad_id) {
+    auto start = GetTickCount64();
+    auto r = downloadWorkshopItems({L"1"}, nullptr);
+    CHECK(r.ok.empty(), L"el id 1 no deberia descargarse");
+    CHECK(r.failed.size() == 1 && r.failed[0] == L"1", L"el id 1 deberia estar en failed");
+    CHECK(GetTickCount64() - start < 180000, L"tardo mas de 3 minutos");
+}
+
+// ---------------------------------------------------------------- Task 5: Instancias
+
+static std::string g_enabledAtImportStart;
+static std::string g_modsListAtImportStart;
+
+static std::string listDir(const fs::path& d) {
+    std::string s;
+    std::error_code ec;
+    for (auto& e : fs::directory_iterator(d, ec)) s += winrt::to_string(e.path().filename().wstring()) + "|";
+    return s;
+}
+
+// Pack de prueba: MultiplayerCursors (Workshop) + ShorterRespawn (incrustado) + ModConfigs\Prueba.json.
+static fs::path makeTestPack(const std::wstring& packName, const std::wstring& tmlVersion,
+                             const std::wstring& extraBadId = L"") {
+    fs::path base = selfTestTempDir(L"pack-" + std::to_wstring(GetTickCount64()));
+    fs::path src = base / L"src";
+    fs::create_directories(src / L"Mods");
+    fs::create_directories(src / L"ModConfigs");
+    PackManifest m;
+    m.name = packName;
+    m.version = L"1";
+    m.tmlVersion = tmlVersion;
+    m.createdAt = L"2026-12-13T03:00:00";
+    auto cached = pickWorkshopFile(steamCmdDir() / L"steamapps" / L"workshop" / L"content" / L"1281930" / L"3312585151",
+                                   L"2026.10.3.1");
+    m.mods.push_back({L"MultiplayerCursors", L"1.1.2", L"workshop", L"3312585151", cached ? sha256File(*cached) : L"", 0});
+    fs::copy_file(mainModsDir() / L"ShorterRespawn.tmod", src / L"Mods" / L"ShorterRespawn.tmod");
+    m.mods.push_back({L"ShorterRespawn", L"1.2", L"embedded", L"", sha256File(src / L"Mods" / L"ShorterRespawn.tmod"), 0});
+    std::string enabled = "[\r\n  \"MultiplayerCursors\",\r\n  \"ShorterRespawn\"";
+    std::string install = "3312585151\r\n";
+    if (!extraBadId.empty()) {
+        m.mods.push_back({L"ModFalso", L"1.0", L"workshop", extraBadId, L"", 0});
+        enabled += ",\r\n  \"ModFalso\"";
+        install += winrt::to_string(extraBadId) + "\r\n";
+    }
+    enabled += "\r\n]";
+    std::ofstream(src / L"Mods" / L"enabled.json", std::ios::binary) << enabled;
+    std::ofstream(src / L"Mods" / L"install.txt", std::ios::binary) << install;
+    std::ofstream(src / L"Mods" / L"tmlversion.txt", std::ios::binary) << winrt::to_string(tmlVersion);
+    std::ofstream(src / L"ModConfigs" / L"Prueba.json", std::ios::binary) << "{\"x\":1}";
+    std::ofstream(src / L"pack.json", std::ios::binary) << winrt::to_string(manifestToJson(m));
+    fs::path pack = base / L"prueba.tmpack";
+    zipDirectory(src, pack);
+    return pack;
+}
+
+static std::optional<Instance> findInstance(const std::wstring& name) {
+    for (auto& i : listInstances())
+        if (i.name == name) return i;
+    return std::nullopt;
+}
+
+TEST(import_basic) {
+    g_enabledAtImportStart = slurp(mainModsDir() / L"enabled.json");
+    g_modsListAtImportStart = listDir(mainModsDir());
+    CHECK(instancesDir() == managerRoot() / L"Instancias", instancesDir().wstring());
+    std::wstring name = L"ZZPrueba Ñandú: 1/2";
+    auto pack = makeTestPack(name, L"2026.10.3.1");
+    std::wstring err;
+    auto r = importPack(pack, std::nullopt, nullptr, &err);
+    CHECK(r.has_value(), L"importPack: " + err);
+    if (!r) return;
+    auto& inst = r->instance;
+    CHECK(inst.name == name, inst.name);
+    CHECK(inst.dir.parent_path() == instancesDir(), inst.dir.wstring());
+    CHECK(inst.dir.filename().wstring().find_first_of(L"\\/:*?\"<>|") == std::wstring::npos, inst.dir.wstring());
+    CHECK(fs::exists(inst.dir / L"Mods" / L"MultiplayerCursors.tmod"), L"falta MultiplayerCursors.tmod");
+    CHECK(fs::exists(inst.dir / L"Mods" / L"ShorterRespawn.tmod"), L"falta ShorterRespawn.tmod");
+    CHECK(readEnabledJson(inst.dir / L"Mods" / L"enabled.json").size() == 2, L"enabled.json de la instancia");
+    CHECK(fs::exists(inst.dir / L"ModConfigs" / L"Prueba.json"), L"faltan ModConfigs");
+    CHECK(fs::exists(inst.dir / L"Players") && fs::exists(inst.dir / L"Worlds"), L"faltan Players/Worlds");
+    CHECK(fs::exists(inst.dir / L"config.json"), L"falta config.json copiado");
+    CHECK(!inst.incomplete && r->failed.empty(), L"no deberia estar incompleta");
+    CHECK(r->changedVersions.empty(), r->changedVersions.empty() ? L"" : r->changedVersions[0]);
+    CHECK(!r->tmlMismatch, L"no deberia avisar de version de tML");
+    auto listed = findInstance(name);
+    CHECK(listed && listed->manifest.mods.size() == 2, L"listInstances no la muestra");
+}
+
+TEST(import_exists) {
+    std::wstring name = L"ZZPrueba Existe";
+    auto pack = makeTestPack(name, L"2026.10.3.1");
+    std::wstring err;
+    auto first = importPack(pack, std::nullopt, nullptr, &err);
+    CHECK(first.has_value(), L"primera importacion: " + err);
+    if (!first) return;
+    fs::path dir = first->instance.dir;
+    std::ofstream(dir / L"Worlds" / L"x.wld") << "mundo";
+    std::ofstream(dir / L"Players" / L"y.plr") << "pj";
+    err.clear();
+    CHECK(!importPack(pack, std::nullopt, nullptr, &err).has_value() && err == L"EXISTE", L"esperaba EXISTE: " + err);
+    CHECK(importPack(pack, ExistingAction::Update, nullptr, &err).has_value(), L"Update: " + err);
+    CHECK(fs::exists(dir / L"Worlds" / L"x.wld") && fs::exists(dir / L"Players" / L"y.plr"), L"Update borro mundos/personajes");
+    CHECK(importPack(pack, ExistingAction::Replace, nullptr, &err).has_value(), L"Replace: " + err);
+    CHECK(!fs::exists(dir / L"Worlds" / L"x.wld") && !fs::exists(dir / L"Players" / L"y.plr"), L"Replace no limpio");
+}
+
+TEST(import_tml_mismatch) {
+    auto pack = makeTestPack(L"ZZPrueba TmlVieja", L"2025.1.1.1");
+    std::wstring err;
+    auto r = importPack(pack, std::nullopt, nullptr, &err);
+    CHECK(r.has_value(), L"importPack: " + err);
+    CHECK(r && r->tmlMismatch, L"deberia avisar de version de tML");
+}
+
+TEST(import_failed_mod) {
+    auto pack = makeTestPack(L"ZZPrueba Falla", L"2026.10.3.1", L"1");
+    std::wstring err;
+    auto r = importPack(pack, std::nullopt, nullptr, &err);
+    CHECK(r.has_value(), L"importPack: " + err);
+    if (!r) return;
+    CHECK(r->instance.incomplete, L"deberia quedar incompleta");
+    CHECK(r->failed.size() == 1 && r->failed[0] == L"1", L"failed deberia ser {1}");
+    CHECK(r->instance.missingMods.size() == 1 && r->instance.missingMods[0] == L"ModFalso", L"missingMods");
+    CHECK(fs::exists(r->instance.dir / L"Mods" / L"MultiplayerCursors.tmod"), L"el resto deberia estar");
+    auto listed = findInstance(L"ZZPrueba Falla");
+    CHECK(listed && listed->incomplete, L"listInstances deberia marcarla incompleta");
+    if (!listed) return;
+    auto rep = repairInstance(*listed, nullptr);
+    CHECK(rep.failed.size() == 1 && rep.instance.incomplete, L"reparar no puede arreglar el id 1");
+    CHECK(fs::exists(listed->dir / L"Mods" / L"ShorterRespawn.tmod"), L"reparar borro mods");
+}
+
+TEST(import_players) {
+    auto inst = findInstance(L"ZZPrueba Existe");
+    CHECK(inst.has_value(), L"falta la instancia Prueba Existe");
+    auto players = mainPlayers();
+    CHECK(!players.empty(), L"no encontre personajes del juego normal");
+    if (!inst || players.empty()) return;
+    CHECK(copyPlayerToInstance(players[0], *inst), L"copyPlayerToInstance fallo");
+    CHECK(fs::exists(inst->dir / L"Players" / players[0].filename()), L"no se copio el .plr");
+    CHECK(fs::exists(players[0]), L"el original deberia seguir");
+}
+
+TEST(import_export_instance) {
+    auto pack = makeTestPack(L"ZZPrueba Reexport", L"2026.10.3.1");
+    std::wstring err;
+    auto r = importPack(pack, ExistingAction::Replace, nullptr, &err);
+    CHECK(r.has_value(), L"importPack: " + err);
+    if (!r) return;
+    fs::path out = selfTestTempDir(L"reexport") / L"re.tmpack";
+    CHECK(exportInstance(r->instance, out, &err), L"exportInstance: " + err);
+    auto m = readPack(out, out.parent_path() / L"x", &err);
+    CHECK(m.has_value(), L"readPack: " + err);
+    if (!m) return;
+    CHECK(m->name == L"ZZPrueba Reexport" && m->mods.size() == 2, m->name);
+    CHECK(fs::exists(out.parent_path() / L"x" / L"Mods" / L"ShorterRespawn.tmod"), L"falta el mod incrustado");
+    CHECK(!fs::exists(out.parent_path() / L"x" / L"Mods" / L"MultiplayerCursors.tmod"), L"no debe incrustar mods del Workshop");
+    CHECK(slurp(out.parent_path() / L"x" / L"Mods" / L"install.txt") == "3312585151\r\n", L"install.txt");
+    CHECK(fs::exists(out.parent_path() / L"x" / L"ModConfigs" / L"Prueba.json"), L"faltan ModConfigs");
+    CHECK(readEnabledJson(out.parent_path() / L"x" / L"Mods" / L"enabled.json").size() == 2, L"enabled.json");
+}
+
+TEST(import_missing_embedded) {
+    // Pack que declara un mod incluido que no viene en el archivo.
+    fs::path base = selfTestTempDir(L"missing-embedded");
+    fs::create_directories(base / L"src" / L"Mods");
+    PackManifest m;
+    m.name = L"ZZPrueba Fantasma";
+    m.version = L"1";
+    m.tmlVersion = L"2026.10.3.1";
+    m.mods.push_back({L"Fantasma", L"1.0", L"embedded", L"", L"abc", 0});
+    std::ofstream(base / L"src" / L"pack.json", std::ios::binary) << winrt::to_string(manifestToJson(m));
+    zipDirectory(base / L"src", base / L"f.tmpack");
+    std::wstring err;
+    auto r = importPack(base / L"f.tmpack", ExistingAction::Replace, nullptr, &err);
+    CHECK(r.has_value(), L"importPack: " + err);
+    if (!r) return;
+    CHECK(r->instance.incomplete, L"deberia quedar incompleta");
+    CHECK(std::find(r->instance.missingMods.begin(), r->instance.missingMods.end(), L"Fantasma") != r->instance.missingMods.end(),
+          L"Fantasma deberia estar en missingMods");
+}
+
+TEST(import_in_use_and_players) {
+    auto pack = makeTestPack(L"ZZPrueba EnUso", L"2026.10.3.1");
+    std::wstring err;
+    auto r = importPack(pack, ExistingAction::Replace, nullptr, &err);
+    CHECK(r.has_value(), L"importPack: " + err);
+    if (!r) return;
+    CHECK(!instanceInUse(r->instance), L"no deberia estar en uso");
+    HANDLE h = CreateFileW((r->instance.dir / L"Mods" / L"ShorterRespawn.tmod").c_str(), GENERIC_READ, FILE_SHARE_READ,
+                           nullptr, OPEN_EXISTING, 0, nullptr);
+    CHECK(h != INVALID_HANDLE_VALUE, L"no pude abrir el .tmod");
+    CHECK(instanceInUse(r->instance), L"con un archivo abierto deberia estar en uso");
+    err.clear();
+    CHECK(!importPack(pack, ExistingAction::Replace, nullptr, &err).has_value() && err == L"EN_USO",
+          L"Reemplazar una instancia en uso deberia negarse: " + err);
+    CHECK(fs::exists(r->instance.dir / L"Mods" / L"MultiplayerCursors.tmod"), L"no debe borrar nada si esta en uso");
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    CHECK(!instanceInUse(r->instance), L"al cerrar ya no deberia estar en uso");
+    CHECK(fs::exists(r->instance.dir / L"pack.json"), L"la comprobacion no debe mover la instancia");
+
+    // Copiar dos veces un personaje no debe perder la copia anterior.
+    auto players = mainPlayers();
+    if (players.empty()) return;
+    fs::path inInst = r->instance.dir / L"Players" / players[0].filename();
+    CHECK(copyPlayerToInstance(players[0], r->instance), L"primera copia");
+    std::ofstream(inInst, std::ios::binary | std::ios::trunc) << "progreso en el modpack";
+    CHECK(copyPlayerToInstance(players[0], r->instance), L"segunda copia");
+    bool kept = false;
+    std::error_code ec;
+    for (auto& e : fs::directory_iterator(r->instance.dir / L"Players", ec))
+        if (e.path().filename().wstring().find(L".bak") != std::wstring::npos && slurp(e.path()) == "progreso en el modpack")
+            kept = true;
+    CHECK(kept, L"la copia anterior del personaje deberia quedar como .bak");
+}
+
+TEST(import_leftover_folder) {
+    // Carpeta a medias de una importacion cortada (sin pack.json): no debe bloquear la siguiente.
+    fs::path leftover = instancesDir() / L"ZZPrueba Resto";
+    fs::create_directories(leftover / L"Mods");
+    std::ofstream(leftover / L"Mods" / L"basura.tmod") << "x";
+    std::wstring err;
+    auto r = importPack(makeTestPack(L"ZZPrueba Resto", L"2026.10.3.1"), std::nullopt, nullptr, &err);
+    CHECK(r.has_value(), L"importPack: " + err);
+    CHECK(!fs::exists(leftover / L"Mods" / L"basura.tmod"), L"deberia limpiar la carpeta a medias");
+}
+
+TEST(minor_delete_guard) {
+    // Nunca llamar deleteInstance con rutas peligrosas en un test: si la proteccion fallara, borraria de verdad.
+    CHECK(!isInstanceFolder(instancesDir() / L"."), L"Instancias\\. no es una instancia");
+    CHECK(!isInstanceFolder(instancesDir() / L".."), L"Instancias\\.. no es una instancia");
+    CHECK(!isInstanceFolder(instancesDir() / L"a" / L".." / L".."), L"a\\..\\.. no es una instancia");
+    CHECK(!isInstanceFolder(instancesDir()), L"Instancias misma no es una instancia");
+    CHECK(!isInstanceFolder(mainModsDir()), L"la carpeta Mods normal no es una instancia");
+    CHECK(!isInstanceFolder(L""), L"ruta vacia");
+    CHECK(isInstanceFolder(instancesDir() / L"Algo"), L"Instancias\\Algo si lo es");
+    CHECK(!isInstanceFolder(instancesDir() / L"Algo" / L"Mods"), L"subcarpeta de una instancia no lo es");
+}
+
+TEST(minor_folder_names) {
+    CHECK(safeFolderName(L"CON") != L"CON", L"CON es un nombre reservado");
+    CHECK(safeFolderName(L"nul") != L"nul", L"nul es un nombre reservado");
+    CHECK(safeFolderName(L"COM1") != L"COM1", L"COM1 es un nombre reservado");
+    CHECK(safeFolderName(std::wstring(300, L'a')).size() <= 80, L"nombre demasiado largo");
+    std::wstring err;
+    auto a = importPack(makeTestPack(L"ZZPrueba A:B", L"2026.10.3.1"), ExistingAction::Replace, nullptr, &err);
+    auto b = importPack(makeTestPack(L"ZZPrueba A/B", L"2026.10.3.1"), ExistingAction::Replace, nullptr, &err);
+    CHECK(a && b, L"dos packs distintos con la misma carpeta: " + err);
+    if (a && b) CHECK(a->instance.dir != b->instance.dir, L"deberian quedar en carpetas distintas");
+}
+
+TEST(minor_unicode_zip) {
+    fs::path base = selfTestTempDir(L"unicode-\u0142\u65e5\u672c");
+    fs::create_directories(base / L"src" / L"Mods");
+    std::ofstream(base / L"src" / L"Mods" / L"a.txt", std::ios::binary) << "x";
+    CHECK(zipDirectory(base / L"src", base / L"p\u0142.tmpack"), L"zip en ruta no latina");
+    CHECK(unzipTo(base / L"p\u0142.tmpack", base / L"dst"), L"unzip en ruta no latina");
+    CHECK(slurp(base / L"dst" / L"Mods" / L"a.txt") == "x", L"contenido distinto");
+}
+
+TEST(minor_empty_tml_and_size) {
+    std::wstring err;
+    auto r = importPack(makeTestPack(L"ZZPrueba SinTml", L""), ExistingAction::Replace, nullptr, &err);
+    CHECK(r.has_value(), L"importPack: " + err);
+    if (!r) return;
+    CHECK(!r->tmlMismatch, L"sin version en el pack no deberia avisar de diferencia");
+    std::optional<Instance> listed;
+    for (auto& i : listInstances())
+        if (i.name == L"ZZPrueba SinTml") listed = i;
+    CHECK(listed && listed->sizeBytes > 1000, L"la instancia deberia informar su tamano");
+}
+
+TEST(minor_config_legacy_key) {
+    Config c;
+    c.connection = L"ip";
+    std::string text = serializeConfig(c);
+    CHECK(text.find("conexion=ip") != std::string::npos, L"falta conexion");
+    CHECK(text.find("lobby_steam=off") != std::string::npos, L"la version de consola necesita lobby_steam=off");
+    c.connection = L"steam-private";
+    CHECK(serializeConfig(c).find("lobby_steam=private") != std::string::npos, L"lobby_steam=private");
+    CHECK(parseConfig(serializeConfig(c)).connection == L"steam-private", L"ida y vuelta");
+}
+
+TEST(minor_steamcmd_progress_and_cancel) {
+    double maxProgress = 0;
+    auto r = downloadWorkshopItems({L"3312585151", L"1"}, [&](double f, const std::wstring&) { maxProgress = std::max(maxProgress, f); });
+    CHECK(maxProgress <= 1.0001, L"el progreso paso de 100%");
+    // Cancelar una descarga grande (CalamityModMusic, ~190 MB) debe cortar en segundos.
+    // Quitar solo la copia en cache de ese item (dentro de la carpeta de SteamCMD de la app) para que baje de verdad.
+    std::error_code ec;
+    fs::path cached = steamCmdDir() / L"steamapps" / L"workshop" / L"content" / L"1281930" / L"2824688266";
+    if (cached.parent_path().filename() == L"1281930" && cached.wstring().find(L"TerrariaServerManager\\steamcmd") != std::wstring::npos)
+        fs::remove_all(cached, ec);
+    std::thread canceller([] {
+        Sleep(4000);
+        cancelDownloads();
+    });
+    auto start = GetTickCount64();
+    auto big = downloadWorkshopItems({L"2824688266"}, nullptr);
+    canceller.join();
+    CHECK(GetTickCount64() - start < 30000, L"cancelar tardo demasiado");
+    CHECK(big.failed.size() == 1, L"la descarga cancelada deberia quedar como fallida");
+}
+
+TEST(import_main_untouched) {
+    CHECK(slurp(mainModsDir() / L"enabled.json") == g_enabledAtImportStart, L"cambio el enabled.json normal");
+    CHECK(listDir(mainModsDir()) == g_modsListAtImportStart, L"cambio la carpeta Mods normal");
+    for (auto& i : listInstances())
+        if (i.name.rfind(L"ZZPrueba", 0) == 0) CHECK(deleteInstance(i), L"no pude borrar " + i.name);
+    for (auto& i : listInstances()) CHECK(i.name.rfind(L"ZZPrueba", 0) != 0, L"quedo " + i.name);
+    CHECK(!isInstanceFolder(mainModsDir()), L"deleteInstance aceptaria una carpeta fuera de Instancias");
+}
+
+// ---------------------------------------------------------------- Task 6: servidor en instancias
+
+TEST(server_config_migration) {
+    CHECK(parseConfig("lobby_steam=off\n").connection == L"ip", L"off -> ip");
+    CHECK(parseConfig("lobby_steam=friends\n").connection == L"steam-friends", L"friends -> steam-friends");
+    CHECK(parseConfig("lobby_steam=private\n").connection == L"steam-private", L"private -> steam-private");
+    CHECK(parseConfig("conexion=ip\nlobby_steam=friends\n").connection == L"ip", L"conexion manda sobre lobby_steam");
+    CHECK(parseConfig("prioridad_alta=0\n").highPriority == false, L"prioridad_alta=0");
+    CHECK(parseConfig("").highPriority == true, L"prioridad alta por defecto");
+    CHECK(parseConfig("puerto=7790\r\n").port == 7790, L"puerto con CRLF");
+    fs::path inst = L"C:\\x\\Instancias\\Algo";
+    CHECK(enabledJsonPath(inst) == inst / L"Mods" / L"enabled.json", enabledJsonPath(inst).wstring());
+    CHECK(enabledJsonPath() == mainModsDir() / L"enabled.json", enabledJsonPath().wstring());
+}
+
+TEST(server_instance) {
+    std::string enabledBefore = slurp(mainModsDir() / L"enabled.json");
+    std::wstring err;
+    auto r = importPack(makeTestPack(L"ZZPrueba Servidor", L"2026.10.3.1"), ExistingAction::Replace, nullptr, &err);
+    CHECK(r.has_value(), L"importPack: " + err);
+    if (!r) return;
+    fs::path inst = r->instance.dir;
+
+    Config cfg = loadConfig();
+    cfg.connection = L"ip";
+    cfg.port = 7790;
+    cfg.highPriority = true;
+    ServerOptions opts;
+    opts.saveDir = inst;
+    opts.createWorld = true;
+    opts.worldName = L"PruebaMundo";
+    opts.worldSize = 1;
+    opts.difficulty = 1;
+    opts.world = inst / L"Worlds" / L"PruebaMundo.wld";
+
+    Server server;
+    std::atomic<bool> started{false};
+    std::vector<std::wstring> lines;
+    std::mutex linesMutex;
+    server.onStarted = [&] { started = true; };
+    server.onLog = [&](const std::wstring& l) {
+        std::lock_guard<std::mutex> lock(linesMutex);
+        lines.push_back(l);
+    };
+    CHECK(server.start(cfg, opts), L"start fallo");
+    for (int i = 0; i < 600 && !started && server.running(); i++) Sleep(1000);
+    CHECK(started, L"el servidor no arranco en 10 minutos");
+    CHECK(server.priorityClass() == ABOVE_NORMAL_PRIORITY_CLASS, std::to_wstring(server.priorityClass()));
+    CHECK(fs::exists(opts.world), L"no se creo el mundo en la instancia");
+    if (server.running()) server.send(L"exit");
+    CHECK(server.waitExit(180000), L"no se cerro con exit");
+    for (int i = 0; i < 90 && server.running(); i++) Sleep(1000);
+    CHECK(server.leftoverProcesses() == 0, L"quedaron procesos del servidor vivos");
+    if (server.running()) server.kill();
+    fs::path log = server.logFile();
+    server.cleanup();
+
+    // El log del servidor debe mostrar la instancia y solo sus mods.
+    CHECK(!log.empty(), L"no se detecto el log del servidor");
+    std::string text = slurp(log);
+    CHECK(text.find("-tmlsavedirectory") != std::string::npos, L"server.log no muestra -tmlsavedirectory");
+    CHECK(text.find("Adding Content: MultiplayerCursors") != std::string::npos, L"no cargo MultiplayerCursors");
+    CHECK(text.find("Adding Content: CalamityMod") == std::string::npos, L"cargo mods del Workshop normal");
+    CHECK(slurp(mainModsDir() / L"enabled.json") == enabledBefore, L"cambio el enabled.json normal");
+    deleteInstance(r->instance);
+}
+
+TEST(server_client_cmdline) {
+    Config cfg;
+    Instance inst;
+    inst.name = L"Mi Pack";
+    inst.dir = L"C:\\Users\\x\\Documents\\TerrariaServerManager\\Instancias\\Mi Pack";
+    std::wstring cmd = clientCommandLine(cfg, inst);
+    CHECK(cmd.rfind(L"\"" + (fs::path(cfg.tmlPath) / L"dotnet" / L"dotnet.exe").wstring() + L"\" tModLoader.dll", 0) == 0, cmd);
+    CHECK(cmd.find(L"-tmlsavedirectory \"" + inst.dir.wstring() + L"\"") != std::wstring::npos, cmd);
+    CHECK(cmd.find(L"-steamworkshopfolder none") != std::wstring::npos, cmd);
+    CHECK(cmd.find(L"-server") == std::wstring::npos, cmd);
+}
+
+TEST(server_main_profile) {
+    std::string enabledBefore = slurp(mainModsDir() / L"enabled.json");
+    fs::path tmp = selfTestTempDir(L"main-profile");
+    auto worlds = listWorlds();  // cualquier mundo real sirve: se usa una copia temporal
+    CHECK(!worlds.empty(), L"no hay mundos para copiar");
+    if (worlds.empty()) return;
+    fs::path src = fs::path(worlds[0]).replace_extension(L"");
+    fs::copy_file(fs::path(src).replace_extension(L".wld"), tmp / L"PruebaMain.wld");
+    fs::copy_file(fs::path(src).replace_extension(L".twld"), tmp / L"PruebaMain.twld");
+    Config cfg = loadConfig();
+    cfg.connection = L"ip";
+    cfg.port = 7791;
+    cfg.highPriority = false;  // prueba pesada: no competir con otros programas
+    ServerOptions opts;
+    opts.world = tmp / L"PruebaMain.wld";
+    Server server;
+    std::atomic<bool> started{false};
+    server.onStarted = [&] { started = true; };
+    CHECK(server.start(cfg, opts), L"start fallo");
+    for (int i = 0; i < 600 && !started && server.running(); i++) Sleep(1000);
+    CHECK(started, L"el servidor no arranco");
+    if (server.running()) server.send(L"exit");
+    CHECK(server.waitExit(240000), L"no se cerro con exit");
+    for (int i = 0; i < 90 && server.running(); i++) Sleep(1000);
+    CHECK(server.leftoverProcesses() == 0, L"quedaron procesos del servidor vivos (submundos)");
+    if (server.running()) server.kill();
+    fs::path log = server.logFile();
+    server.cleanup();
+    CHECK(!log.empty(), L"no se detecto el log del servidor");
+    std::string text = slurp(log);
+    CHECK(text.find("Adding Content: CalamityMod (") != std::string::npos, L"el perfil normal no cargo Calamity");
+    CHECK(text.find("-tmlsavedirectory") == std::string::npos, L"el perfil normal no debe usar -tmlsavedirectory");
+    CHECK(slurp(mainModsDir() / L"enabled.json") == enabledBefore, L"cambio el enabled.json normal");
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+}
+
+// ---------------------------------------------------------------- Task 7: mundos por perfil
+
+TEST(profile_worlds_and_backups) {
+    fs::path worlds = selfTestTempDir(L"profile-worlds") / L"Worlds";
+    fs::create_directories(worlds);
+    std::ofstream(worlds / L"Uno.wld") << "a";
+    std::ofstream(worlds / L"Uno.twld") << "b";
+    std::ofstream(worlds / L"nota.txt") << "c";
+    auto list = listWorldsIn(worlds);
+    CHECK(list.size() == 1 && list[0].filename() == L"Uno.wld", std::to_wstring(list.size()));
+    CHECK(backupWorld(worlds / L"Uno.wld", 5), L"backupWorld fallo");
+    std::error_code ec;
+    int found = 0;
+    for (auto& e : fs::recursive_directory_iterator(worlds / L"Respaldos" / L"Uno", ec))
+        found += e.path().filename() == L"Uno.wld" || e.path().filename() == L"Uno.twld";
+    CHECK(found == 2, L"el respaldo deberia quedar en Worlds\\Respaldos\\Uno de esa carpeta");
+}
+
+// ---------------------------------------------------------------- Task 9: asociacion de archivos
+
+static std::wstring regDefault(const std::wstring& key) {
+    wchar_t buf[2048];
+    DWORD size = sizeof(buf);
+    if (RegGetValueW(HKEY_CURRENT_USER, key.c_str(), nullptr, RRF_RT_REG_SZ, nullptr, buf, &size) != ERROR_SUCCESS)
+        return L"";
+    return buf;
+}
+
+TEST(assoc_registry) {
+    registerTmpackAssociation();
+    wchar_t exe[MAX_PATH];
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    CHECK(regDefault(L"Software\\Classes\\.tmpack") == L"GestorServidorTerraria.tmpack", regDefault(L"Software\\Classes\\.tmpack"));
+    std::wstring cmd = regDefault(L"Software\\Classes\\GestorServidorTerraria.tmpack\\shell\\open\\command");
+    CHECK(cmd.find(exe) != std::wstring::npos, cmd);
+    CHECK(cmd.find(L"\"%1\"") != std::wstring::npos, cmd);
+}
+
+TEST(assoc_args) {
+    wchar_t a0[] = L"app.exe", a1[] = L"C:\\x\\Mi Pack.tmpack", a2[] = L"--otra", a3[] = L"C:\\x\\no.zip";
+    wchar_t* argv1[] = {a0, a1};
+    auto f = tmpackFromArgs(2, argv1);
+    CHECK(f && *f == fs::path(L"C:\\x\\Mi Pack.tmpack"), L"no detecto el .tmpack");
+    wchar_t* argv2[] = {a0, a2, a3};
+    CHECK(!tmpackFromArgs(3, argv2).has_value(), L"detecto algo que no es .tmpack");
+    wchar_t up[] = L"C:\\x\\PACK.TMPACK";
+    wchar_t* argv3[] = {a0, up};
+    CHECK(tmpackFromArgs(2, argv3).has_value(), L"la extension deberia ignorar mayusculas");
+}

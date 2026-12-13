@@ -1,0 +1,161 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="15.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!-- Paquetes NuGet tomados de la cache global (sin restore). -->
+  <PropertyGroup>
+    <PkgRoot>$(UserProfile)\.nuget\packages</PkgRoot>
+    <PkgSdkBuildTools>$(PkgRoot)\microsoft.windows.sdk.buildtools\10.0.26100.4654</PkgSdkBuildTools>
+    <PkgMsix>$(PkgRoot)\microsoft.windows.sdk.buildtools.msix\1.7.20250829.1</PkgMsix>
+    <PkgCppWinRT>$(PkgRoot)\microsoft.windows.cppwinrt\2.0.250303.1</PkgCppWinRT>
+    <PkgBase>$(PkgRoot)\microsoft.windowsappsdk.base\1.8.251216001</PkgBase>
+    <PkgIE>$(PkgRoot)\microsoft.windowsappsdk.interactiveexperiences\1.8.260708001</PkgIE>
+    <PkgFoundation>$(PkgRoot)\microsoft.windowsappsdk.foundation\1.8.260803002</PkgFoundation>
+    <PkgWinUI>$(PkgRoot)\microsoft.windowsappsdk.winui\1.8.260803003</PkgWinUI>
+    <PkgWebView2>$(PkgRoot)\microsoft.web.webview2\1.0.3650.58</PkgWebView2>
+  </PropertyGroup>
+
+  <Import Project="$(PkgSdkBuildTools)\build\Microsoft.Windows.SDK.BuildTools.props" />
+  <Import Project="$(PkgMsix)\build\Microsoft.Windows.SDK.BuildTools.MSIX.props" />
+  <Import Project="$(PkgCppWinRT)\build\native\Microsoft.Windows.CppWinRT.props" />
+  <Import Project="$(PkgBase)\build\native\Microsoft.WindowsAppSDK.Base.props" />
+  <Import Project="$(PkgIE)\build\native\Microsoft.WindowsAppSDK.InteractiveExperiences.props" />
+  <Import Project="$(PkgFoundation)\build\native\Microsoft.WindowsAppSDK.Foundation.props" />
+  <Import Project="$(PkgWinUI)\build\native\Microsoft.WindowsAppSDK.WinUI.props" />
+
+  <PropertyGroup Label="Globals">
+    <CppWinRTOptimized>true</CppWinRTOptimized>
+    <CppWinRTRootNamespaceAutoMerge>true</CppWinRTRootNamespaceAutoMerge>
+    <MinimalCoreWin>true</MinimalCoreWin>
+    <ProjectGuid>{6B1F0C2E-7A43-4D5B-9C1E-2F3A4B5C6D7E}</ProjectGuid>
+    <ProjectName>TerrariaServerManagerUI</ProjectName>
+    <RootNamespace>TerrariaServerManagerUI</RootNamespace>
+    <DefaultLanguage>es-ES</DefaultLanguage>
+    <MinimumVisualStudioVersion>16.0</MinimumVisualStudioVersion>
+    <AppContainerApplication>false</AppContainerApplication>
+    <AppxPackage>false</AppxPackage>
+    <ApplicationType>Windows Store</ApplicationType>
+    <ApplicationTypeRevision>10.0</ApplicationTypeRevision>
+    <WindowsTargetPlatformVersion>10.0.26100.0</WindowsTargetPlatformVersion>
+    <WindowsTargetPlatformMinVersion>10.0.17763.0</WindowsTargetPlatformMinVersion>
+    <UseWinUI>true</UseWinUI>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <WindowsAppSDKVerifyTransitiveDependencies>false</WindowsAppSDKVerifyTransitiveDependencies>
+    <PreferredToolArchitecture>x64</PreferredToolArchitecture>
+  </PropertyGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <DesktopCompatible>true</DesktopCompatible>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+  </PropertyGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+
+  <PropertyGroup>
+    <OutDir>$(MSBuildProjectDirectory)\bin\</OutDir>
+    <IntDir>$(MSBuildProjectDirectory)\obj\</IntDir>
+    <TargetName>GestorServidorTerraria</TargetName>
+  </PropertyGroup>
+
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
+      <PrecompiledHeaderOutputFile>$(IntDir)pch.pch</PrecompiledHeaderOutputFile>
+      <WarningLevel>Level3</WarningLevel>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <AdditionalOptions>%(AdditionalOptions) /bigobj /utf-8</AdditionalOptions>
+      <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <Optimization>MaxSpeed</Optimization>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>false</GenerateDebugInformation>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <AdditionalDependencies>shell32.lib;ole32.lib;user32.lib;bcrypt.lib;urlmon.lib;advapi32.lib;version.lib;comctl32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+
+  <ItemGroup>
+    <Manifest Include="app.manifest" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="pch.h" />
+    <ClInclude Include="corepch.h" />
+    <ClInclude Include="Core.h" />
+    <ClInclude Include="SelfTest.h" />
+    <ClInclude Include="Tmod.h" />
+    <ClInclude Include="ModResolver.h" />
+    <ClInclude Include="Zip.h" />
+    <ClInclude Include="Pack.h" />
+    <ClInclude Include="SteamCmd.h" />
+    <ClInclude Include="Instances.h" />
+    <ClInclude Include="Launch.h" />
+    <ClInclude Include="UiHelpers.h" />
+    <ClInclude Include="ServerPage.h" />
+    <ClInclude Include="ModpacksPage.h" />
+    <ClInclude Include="FileAssoc.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="Core.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="App.cpp" />
+    <ClCompile Include="SelfTest.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Tmod.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="ModResolver.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Zip.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Pack.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="SteamCmd.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Instances.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Launch.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="FileAssoc.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+  </ItemGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+
+  <ImportGroup Label="ExtensionTargets">
+    <Import Project="$(PkgBase)\build\native\Microsoft.WindowsAppSDK.Base.targets" />
+    <Import Project="$(PkgIE)\build\native\Microsoft.WindowsAppSDK.InteractiveExperiences.targets" />
+    <Import Project="$(PkgFoundation)\build\native\Microsoft.WindowsAppSDK.Foundation.targets" />
+    <Import Project="$(PkgWinUI)\build\native\Microsoft.WindowsAppSDK.WinUI.targets" />
+    <Import Project="$(PkgWebView2)\build\native\Microsoft.Web.WebView2.targets" />
+    <Import Project="$(PkgCppWinRT)\build\native\Microsoft.Windows.CppWinRT.targets" />
+    <Import Project="$(PkgSdkBuildTools)\build\Microsoft.Windows.SDK.BuildTools.targets" />
+    <Import Project="$(PkgMsix)\build\Microsoft.Windows.SDK.BuildTools.MSIX.targets" />
+  </ImportGroup>
+</Project>
