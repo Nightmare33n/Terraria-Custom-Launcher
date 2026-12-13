@@ -2,6 +2,7 @@
 // Pagina "Servidor": perfiles, mundos, control del servidor.
 
 #include <chrono>
+#include <deque>
 #include <cmath>
 #include <optional>
 
@@ -48,6 +49,16 @@ struct ServerPage {
         swprintf(ts, 16, L"%02d:%02d:%02d  ", t.wHour, t.wMinute, t.wSecond);
         std::wstring line = ts + text;
         ui([this, line]() {
+            logHistory.push_back(line);
+            while (logHistory.size() > 500) logHistory.pop_front();
+            appendLogLine(line);
+        });
+    }
+
+    std::deque<std::wstring> logHistory;  // para volver a mostrarlo al reconstruir la pagina
+
+    void appendLogLine(const std::wstring& line) {
+        {
             TextBlock tb;
             tb.Text(line);
             tb.TextWrapping(TextWrapping::Wrap);
@@ -57,7 +68,7 @@ struct ServerPage {
             items.Append(tb);
             while (items.Size() > 500) items.RemoveAt(0);
             logList.ScrollIntoView(tb);
-        });
+        }
     }
 
     // Trabajo que bloquea (mandar comandos, esperar guardado) va fuera del hilo de la interfaz.
@@ -87,8 +98,9 @@ struct ServerPage {
 
         refreshProfiles();
         refreshWorlds();
-        setState(State::Stopped);
-        log(L"Listo. Elige un mundo y pulsa Iniciar servidor.");
+        setState(state);  // al reconstruir (idioma/tema) el servidor puede estar encendido
+        for (auto& line : logHistory) appendLogLine(line);
+        if (logHistory.empty()) log(L"Listo. Elige un mundo y pulsa Iniciar servidor.");
         return root;
     }
 

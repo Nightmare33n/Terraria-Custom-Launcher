@@ -23,6 +23,9 @@ struct Config {
     int autosaveMinutes = 15;          // 0 = apagado
     int keepBackups = 10;
     std::wstring lastWorld;
+    std::wstring theme = L"system";  // system | light | dark | oled
+    std::wstring language;           // es | en | ja | "" (= idioma de Windows)
+    bool checkUpdates = true;
 };
 
 Config loadConfig();

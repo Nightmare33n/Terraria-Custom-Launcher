@@ -36,7 +36,7 @@ bool forwardToRunningInstance(const std::optional<fs::path>& file) {
     // El mutex vive mientras viva este proceso: marca que la app ya esta abierta.
     static HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\GestorServidorTerraria");
     if (GetLastError() != ERROR_ALREADY_EXISTS) return false;
-    HWND target = FindWindowW(L"WinUIDesktopWin32WindowClass", L"Servidor tModLoader");
+    HWND target = FindWindowW(L"WinUIDesktopWin32WindowClass", L"Terraria Custom Launcher");
     if (!target) return false;  // la otra copia aun no tiene ventana: seguir normal
     if (file) {
         std::wstring path = fs::absolute(*file).wstring();

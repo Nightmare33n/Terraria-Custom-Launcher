@@ -50,10 +50,25 @@ inline Button makeButton(const wchar_t* glyph, const std::wstring& text, std::fu
     return b;
 }
 
+// Tema OLED: fondos negro puro (lo pone la ventana principal antes de construir las paginas).
+inline bool& oledMode() {
+    static bool oled = false;
+    return oled;
+}
+
+inline Media::SolidColorBrush solidBrush(uint8_t r, uint8_t g, uint8_t b) {
+    return Media::SolidColorBrush(winrt::Windows::UI::Color{255, r, g, b});
+}
+
 inline Border card(UIElement const& child) {
     Border b;
-    b.Background(resource<Media::Brush>(L"CardBackgroundFillColorDefaultBrush"));
-    b.BorderBrush(resource<Media::Brush>(L"CardStrokeColorDefaultBrush"));
+    if (oledMode()) {
+        b.Background(solidBrush(0x08, 0x08, 0x08));
+        b.BorderBrush(solidBrush(0x22, 0x22, 0x22));
+    } else {
+        b.Background(resource<Media::Brush>(L"CardBackgroundFillColorDefaultBrush"));
+        b.BorderBrush(resource<Media::Brush>(L"CardStrokeColorDefaultBrush"));
+    }
     b.BorderThickness(ThicknessHelper::FromUniformLength(1));
     b.CornerRadius(CornerRadiusHelper::FromUniformRadius(8));
     b.Padding(ThicknessHelper::FromUniformLength(16));

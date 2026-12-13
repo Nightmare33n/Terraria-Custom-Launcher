@@ -822,3 +822,19 @@ TEST(i18n_format_and_codes) {
     CHECK(languageFromCode(L"") == systemLanguage(), L"vacio = idioma del sistema");
     setLanguage(Lang::Es);
 }
+
+// ---------------------------------------------------------------- Launcher v1 / Task 2: ajustes
+
+TEST(settings_config_roundtrip) {
+    Config c;
+    CHECK(c.theme == L"system" && c.language.empty() && c.checkUpdates, L"valores por defecto");
+    c.theme = L"oled";
+    c.language = L"ja";
+    c.checkUpdates = false;
+    Config back = parseConfig(serializeConfig(c));
+    CHECK(back.theme == L"oled", back.theme);
+    CHECK(back.language == L"ja", back.language);
+    CHECK(!back.checkUpdates, L"buscar_actualizaciones=0");
+    CHECK(parseConfig("tema=rosa\n").theme == L"system", L"tema desconocido -> system");
+    CHECK(parseConfig("idioma=fr\n").language.empty(), L"idioma desconocido -> sistema");
+}

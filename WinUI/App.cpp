@@ -11,6 +11,8 @@
 #include "ModpacksPage.h"
 #include "SelfTest.h"
 #include "ServerPage.h"
+#include "SettingsPage.h"
+#include "Strings.h"
 #include "UiHelpers.h"
 
 // ---------------------------------------------------------------- ventana principal
@@ -56,15 +58,16 @@ struct MainWindow {
     }
 
     void openTmpack(const fs::path& file) {
-        nav.SelectedItem(nav.MenuItems().GetAt(1));
+        nav.SelectedItem(nav.MenuItems().GetAt(1));  // Modpacks
         modpacksPage.importFile(file);
     }
 
+    SettingsPage settingsPage;
+    UIElement settingsRoot{nullptr};
+
     void create() {
-        auto queue = Dispatching::DispatcherQueue::GetForCurrentThread();
         window = Window();
-        window.Title(L"Servidor tModLoader");
-        window.SystemBackdrop(Media::MicaBackdrop());
+        window.Title(tr("app.title"));
         window.AppWindow().Resize(winrt::Windows::Graphics::SizeInt32{1200, 780});
         window.AppWindow().Closing([this](Windowing::AppWindow const&, Windowing::AppWindowClosingEventArgs const& a) {
             if (allowClose) return;
@@ -78,22 +81,52 @@ struct MainWindow {
             a.Cancel(true);
             confirmExit();
         });
+        window.ExtendsContentIntoTitleBar(true);
+        auto atb = window.AppWindow().TitleBar();
+        atb.PreferredHeightOption(Windowing::TitleBarHeightOption::Tall);
+        atb.ButtonBackgroundColor(winrt::Microsoft::UI::Colors::Transparent());
+        atb.ButtonInactiveBackgroundColor(winrt::Microsoft::UI::Colors::Transparent());
 
-        serverRoot = serverPage.build(queue);
-        modpacksRoot = modpacksPage.build(queue, window);
         modpacksPage.onHost = [this](const Instance& inst) {
             serverPage.selectProfile(inst);
             nav.SelectedItem(nav.MenuItems().GetAt(0));
         };
         modpacksPage.onInstancesChanged = [this] { serverPage.refreshProfiles(); };
         modpacksPage.isHosting = [this](const fs::path& dir) { return serverPage.hosting(dir); };
+        settingsPage.onAppearanceChanged = [this] {
+            // Reconstruir con el idioma/tema nuevo, quedandose en Ajustes; el servidor sigue igual.
+            auto q = Dispatching::DispatcherQueue::GetForCurrentThread();
+            q.TryEnqueue([this] { buildContent(2); });
+        };
+
+        buildContent(0);
+
+        // Recibir archivos de otra copia antes de mostrarse, para no perder ninguno.
+        EnumThreadWindows(GetCurrentThreadId(), findOwnWindow, (LPARAM)&hwnd);
+        if (hwnd) SetWindowSubclass(hwnd, subclassProc, 1, (DWORD_PTR)this);
+        window.Activate();
+
+        registerTmpackAssociation();
+        if (g_pendingFile) openTmpack(*g_pendingFile);
+    }
+
+    // Arma toda la interfaz con el idioma y el tema de la configuracion. selected: 0 servidor, 1 modpacks, 2 ajustes.
+    void buildContent(int selected) {
+        auto queue = Dispatching::DispatcherQueue::GetForCurrentThread();
+        Config cfg = loadConfig();
+        setLanguage(languageFromCode(cfg.language));
+        oledMode() = cfg.theme == L"oled";
+
+        serverRoot = serverPage.build(queue);
+        modpacksRoot = modpacksPage.build(queue, window);
+        settingsRoot = settingsPage.build();
 
         nav = NavigationView();
         nav.IsSettingsVisible(false);
         nav.IsBackButtonVisible(NavigationViewBackButtonVisible::Collapsed);
         nav.PaneDisplayMode(NavigationViewPaneDisplayMode::Left);
         nav.OpenPaneLength(200);
-        auto item = [](const wchar_t* glyph, const wchar_t* text) {
+        auto item = [](const wchar_t* glyph, const std::wstring& text) {
             NavigationViewItem it;
             FontIcon icon;
             icon.Glyph(glyph);
@@ -101,17 +134,24 @@ struct MainWindow {
             it.Content(box_value(text));
             return it;
         };
-        nav.MenuItems().Append(item(L"", L"Servidor"));
-        nav.MenuItems().Append(item(L"", L"Modpacks"));
+        nav.MenuItems().Append(item(L"\uE968", tr("nav.server")));
+        nav.MenuItems().Append(item(L"\uE7B8", tr("nav.modpacks")));
+        nav.FooterMenuItems().Append(item(L"\uE713", tr("nav.settings")));
         nav.SelectionChanged([this](NavigationView const&, NavigationViewSelectionChangedEventArgs const&) {
-            bool server = nav.SelectedItem() == nav.MenuItems().GetAt(0);
-            if (server) serverPage.refreshProfiles();
-            else modpacksPage.refresh();
-            nav.Content(server ? UIElement(serverRoot) : modpacksRoot);
+            auto sel = nav.SelectedItem();
+            if (sel == nav.MenuItems().GetAt(0)) {
+                serverPage.refreshProfiles();
+                nav.Content(serverRoot);
+            } else if (sel == nav.MenuItems().GetAt(1)) {
+                modpacksPage.refresh();
+                nav.Content(modpacksRoot);
+            } else {
+                nav.Content(settingsRoot);
+            }
         });
-        nav.SelectedItem(nav.MenuItems().GetAt(0));
+        nav.SelectedItem(selected == 2 ? nav.FooterMenuItems().GetAt(0) : nav.MenuItems().GetAt(selected));
 
-        // Barra de titulo propia sobre el fondo Mica (los botones de ventana los dibuja el sistema).
+        // Barra de titulo propia (los botones de ventana los dibuja el sistema).
         Grid titleBar;
         titleBar.Height(48);
         titleBar.Padding(ThicknessHelper::FromLengths(16, 0, 0, 0));
@@ -120,10 +160,10 @@ struct MainWindow {
         titleContent.Spacing(12);
         titleContent.VerticalAlignment(VerticalAlignment::Center);
         FontIcon titleIcon;
-        titleIcon.Glyph(L"");
+        titleIcon.Glyph(L"\uE7FC");
         titleIcon.FontSize(16);
         TextBlock titleText;
-        titleText.Text(L"Servidor tModLoader");
+        titleText.Text(tr("app.title"));
         if (auto st = resource<Style>(L"CaptionTextBlockStyle")) titleText.Style(st);
         titleContent.Children().Append(titleIcon);
         titleContent.Children().Append(titleText);
@@ -140,22 +180,37 @@ struct MainWindow {
         Grid::SetRow(nav, 1);
         outer.Children().Append(nav);
 
-        window.ExtendsContentIntoTitleBar(true);
-        window.SetTitleBar(titleBar);
-        auto atb = window.AppWindow().TitleBar();
-        atb.PreferredHeightOption(Windowing::TitleBarHeightOption::Tall);
-        atb.ButtonBackgroundColor(winrt::Microsoft::UI::Colors::Transparent());
-        atb.ButtonInactiveBackgroundColor(winrt::Microsoft::UI::Colors::Transparent());
-
+        applyTheme(cfg.theme, outer);
         window.Content(outer);
+        window.SetTitleBar(titleBar);
+    }
 
-        // Recibir archivos de otra copia antes de mostrarse, para no perder ninguno.
-        EnumThreadWindows(GetCurrentThreadId(), findOwnWindow, (LPARAM)&hwnd);
-        if (hwnd) SetWindowSubclass(hwnd, subclassProc, 1, (DWORD_PTR)this);
-        window.Activate();
-
-        registerTmpackAssociation();
-        if (g_pendingFile) openTmpack(*g_pendingFile);
+    void applyTheme(const std::wstring& theme, Grid const& outer) {
+        ElementTheme et = theme == L"light" ? ElementTheme::Light
+                          : (theme == L"dark" || theme == L"oled") ? ElementTheme::Dark
+                                                                   : ElementTheme::Default;
+        outer.RequestedTheme(et);
+        if (theme == L"oled") {
+            // Negro puro: sin Mica y con los fondos del menu en negro.
+            window.SystemBackdrop(nullptr);
+            auto black = solidBrush(0, 0, 0);
+            outer.Background(black);
+            for (auto key : {L"NavigationViewContentBackground", L"NavigationViewDefaultPaneBackground",
+                             L"NavigationViewExpandedPaneBackground", L"NavigationViewTopPaneBackground"})
+                nav.Resources().Insert(box_value(key), black);
+            nav.Background(black);
+        } else {
+            window.SystemBackdrop(Media::MicaBackdrop());
+        }
+        // Color de los botones de la ventana segun el tema efectivo.
+        bool dark = et == ElementTheme::Dark ||
+                    (et == ElementTheme::Default && Application::Current().RequestedTheme() == ApplicationTheme::Dark);
+        auto atb = window.AppWindow().TitleBar();
+        auto fg = dark ? winrt::Microsoft::UI::Colors::White() : winrt::Microsoft::UI::Colors::Black();
+        atb.ButtonForegroundColor(fg);
+        atb.ButtonHoverForegroundColor(fg);
+        atb.ButtonHoverBackgroundColor(dark ? winrt::Windows::UI::Color{40, 255, 255, 255} : winrt::Windows::UI::Color{30, 0, 0, 0});
+        atb.ButtonInactiveForegroundColor(dark ? winrt::Windows::UI::Color{255, 140, 140, 140} : winrt::Windows::UI::Color{255, 120, 120, 120});
     }
 
     fire_and_forget busyOnClose() {

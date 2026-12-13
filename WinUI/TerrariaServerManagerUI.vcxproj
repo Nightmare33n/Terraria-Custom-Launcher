@@ -112,6 +112,7 @@
     <ClInclude Include="ModpacksPage.h" />
     <ClInclude Include="FileAssoc.h" />
     <ClInclude Include="Strings.h" />
+    <ClInclude Include="SettingsPage.h" />
     <None Include="StringTable.inl" />
   </ItemGroup>
   <ItemGroup>
