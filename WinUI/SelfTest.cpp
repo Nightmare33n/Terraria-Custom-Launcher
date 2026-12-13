@@ -17,6 +17,7 @@
 #include "ConsoleMirror.h"
 #include "Updater.h"
 #include "Xnb.h"
+#include "GameFiles.h"
 #include <algorithm>
 #include <iterator>
 
@@ -1025,4 +1026,42 @@ TEST(xnb_textures) {
     CHECK(head && head->width == 40 && (head->height + 2) % 56 == 0,  // cuadros de 54 px + 2 de separacion
           head ? std::to_wstring(head->width) + L"x" + std::to_wstring(head->height) : L"no se leyo Player_0_0");
     CHECK(!loadXnbTexture(selfTestTempDir(L"xnb-bad") / L"no.xnb").has_value(), L"archivo inexistente");
+}
+
+// ---------------------------------------------------------------- Launcher v1 / Task 7: .wld y .plr (solo lectura)
+
+TEST(gamefiles_worlds) {
+    auto worlds = listWorlds();
+    CHECK(!worlds.empty(), L"no hay mundos");
+    for (auto& w : worlds) {
+        auto info = readWorldInfo(w);
+        CHECK(info.has_value(), L"no se leyo " + w.filename().wstring());
+        if (!info) continue;
+        CHECK(!info->name.empty(), L"nombre vacio en " + w.filename().wstring());
+        CHECK(info->width == 4200 || info->width == 6400 || info->width == 8400, w.filename().wstring() + L" ancho " + std::to_wstring(info->width));
+        CHECK(info->height == 1200 || info->height == 1800 || info->height == 2400, w.filename().wstring() + L" alto " + std::to_wstring(info->height));
+        CHECK(info->gameMode >= 0 && info->gameMode <= 3, w.filename().wstring() + L" modo " + std::to_wstring(info->gameMode));
+    }
+    CHECK(!readWorldInfo(mainModsDir() / L"enabled.json").has_value(), L"acepto un archivo que no es mundo");
+}
+
+TEST(gamefiles_players) {
+    std::error_code ec;
+    int n = 0;
+    for (auto& e : fs::directory_iterator(worldsDir().parent_path() / L"Players", ec)) {
+        if (e.path().extension() != L".plr") continue;
+        n++;
+        auto p = readPlayerInfo(e.path());
+        CHECK(p.has_value(), L"no se leyo " + e.path().filename().wstring());
+        if (!p) continue;
+        CHECK(!p->name.empty(), L"nombre vacio");
+        CHECK(p->difficulty >= 0 && p->difficulty <= 3, p->name + L" dificultad " + std::to_wstring(p->difficulty));
+        CHECK(p->playTimeTicks >= 0, p->name + L" tiempo negativo");
+        CHECK(p->lifeMax >= 100 && p->lifeMax <= 2000, p->name + L" vida " + std::to_wstring(p->lifeMax));
+        CHECK(p->manaMax >= 20 && p->manaMax <= 1000, p->name + L" mana " + std::to_wstring(p->manaMax));
+        CHECK(p->skinVariant >= 0 && p->skinVariant <= 11, p->name + L" piel " + std::to_wstring(p->skinVariant));
+        CHECK(p->hair >= 0 && p->hair < 200, p->name + L" pelo " + std::to_wstring(p->hair));
+    }
+    CHECK(n > 0, L"no hay personajes");
+    CHECK(!readPlayerInfo(mainModsDir() / L"enabled.json").has_value(), L"acepto un archivo que no es personaje");
 }

@@ -119,6 +119,7 @@
     <ClInclude Include="ConsoleMirror.h" />
     <ClInclude Include="Updater.h" />
     <ClInclude Include="Xnb.h" />
+    <ClInclude Include="GameFiles.h" />
     <None Include="StringTable.inl" />
   </ItemGroup>
   <ItemGroup>
@@ -163,6 +164,9 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Xnb.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="GameFiles.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
   </ItemGroup>
