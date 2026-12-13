@@ -113,6 +113,7 @@
     <ClInclude Include="FileAssoc.h" />
     <ClInclude Include="Strings.h" />
     <ClInclude Include="SettingsPage.h" />
+    <ClInclude Include="ConsoleMirror.h" />
     <None Include="StringTable.inl" />
   </ItemGroup>
   <ItemGroup>
@@ -148,6 +149,9 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Strings.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="ConsoleMirror.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
   </ItemGroup>

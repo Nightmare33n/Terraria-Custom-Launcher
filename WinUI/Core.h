@@ -72,6 +72,7 @@ public:
     std::function<void()> onStarted;                  // ya se puede entrar
     std::function<void()> onExited;                   // el proceso termino
     std::function<void(const std::wstring&)> onLog;   // lineas utiles del log del servidor
+    std::function<void(const std::wstring&)> onConsoleLine;  // texto exacto de la ventana del servidor (espejo)
 
     bool running() const { return running_; }
     bool started() const { return started_; }
@@ -94,6 +95,10 @@ private:
 
     HANDLE process_ = nullptr;
     HANDLE job_ = nullptr;  // agrupa el servidor y sus procesos hijos (submundos)
+    HANDLE mirrorProc_ = nullptr;  // ayudante que lee la consola del servidor
+    std::thread mirrorReader_;
+    void startMirror();
+    void stopMirror();
     bool inJob_ = false;
     DWORD pid_ = 0;
     std::thread watcher_;

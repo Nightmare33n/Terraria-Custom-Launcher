@@ -14,6 +14,7 @@
 #include "Launch.h"
 #include "FileAssoc.h"
 #include "Strings.h"
+#include "ConsoleMirror.h"
 #include <algorithm>
 #include <iterator>
 
@@ -837,4 +838,80 @@ TEST(settings_config_roundtrip) {
     CHECK(!back.checkUpdates, L"buscar_actualizaciones=0");
     CHECK(parseConfig("tema=rosa\n").theme == L"system", L"tema desconocido -> system");
     CHECK(parseConfig("idioma=fr\n").language.empty(), L"idioma desconocido -> sistema");
+}
+
+// ---------------------------------------------------------------- Launcher v1 / Task 3: consola espejo
+
+TEST(console_classify) {
+    struct Case {
+        const wchar_t* line;
+        LineKind kind;
+        const wchar_t* player;
+    };
+    Case cases[] = {
+        {L"Dina Boluarte has joined.", LineKind::Join, L"Dina Boluarte"},
+        {L"Dina Boluarte has left.", LineKind::Leave, L"Dina Boluarte"},
+        {L"Pepe se ha unido.", LineKind::Join, L"Pepe"},
+        {L"Pepe se ha ido.", LineKind::Leave, L"Pepe"},
+        {L"<Dina Boluarte> hola a todos", LineKind::Chat, L"Dina Boluarte"},
+        {L"Server started", LineKind::Started, nullptr},
+        {L"Servidor iniciado", LineKind::Started, nullptr},
+        {L"An error occurred while loading CalamityFlamethrowers v3.3", LineKind::Error, nullptr},
+        {L"System.NullReferenceException: Object reference not set", LineKind::Error, nullptr},
+        {L"Warning: config could not be loaded", LineKind::Warning, nullptr},
+        {L"Listening on port 7777", LineKind::Normal, nullptr},
+        {L"Settling liquids 45%", LineKind::Normal, nullptr},
+        {L": ", LineKind::Normal, nullptr},
+        {L"", LineKind::Normal, nullptr},
+    };
+    for (auto& c : cases) {
+        LineKind k = classifyLine(c.line);
+        CHECK(k == c.kind, std::wstring(L"tipo de: ") + c.line + L" -> " + std::to_wstring((int)k));
+        auto p = playerFromLine(c.line, k);
+        if (c.player) CHECK(p && *p == c.player, std::wstring(L"jugador de: ") + c.line);
+        else CHECK(!p, std::wstring(L"no deberia haber jugador en: ") + c.line);
+    }
+}
+
+TEST(console_mirror_live) {
+    std::wstring err;
+    auto r = importPack(makeTestPack(L"ZZPrueba Espejo", L"2026.10.3.1"), ExistingAction::Replace, nullptr, &err);
+    CHECK(r.has_value(), L"importPack: " + err);
+    if (!r) return;
+    Config cfg = loadConfig();
+    cfg.connection = L"ip";
+    cfg.port = 7792;
+    cfg.highPriority = false;
+    ServerOptions opts;
+    opts.saveDir = r->instance.dir;
+    opts.createWorld = true;
+    opts.worldName = L"Espejo";
+    opts.worldSize = 1;
+    opts.world = r->instance.dir / L"Worlds" / L"Espejo.wld";
+    Server server;
+    std::mutex m;
+    std::vector<std::wstring> lines;
+    server.onConsoleLine = [&](const std::wstring& l) {
+        std::lock_guard<std::mutex> lock(m);
+        lines.push_back(l);
+    };
+    auto has = [&](const std::wstring& needle) {
+        std::lock_guard<std::mutex> lock(m);
+        for (auto& l : lines)
+            if (l.find(needle) != std::wstring::npos) return true;
+        return false;
+    };
+    CHECK(server.start(cfg, opts), L"start fallo");
+    for (int i = 0; i < 300 && !has(L"Server started") && server.running(); i++) Sleep(1000);
+    CHECK(has(L"Server started"), L"el espejo no mostro 'Server started'");
+    CHECK(has(L"Listening on port 7792"), L"el espejo no mostro el puerto");
+    server.send(L"help");
+    for (int i = 0; i < 20 && !has(L"playing"); i++) Sleep(1000);
+    CHECK(has(L"playing"), L"el espejo no mostro la respuesta a help");
+    server.send(L"exit");
+    CHECK(server.waitExit(180000), L"no se cerro");
+    for (int i = 0; i < 90 && server.running(); i++) Sleep(1000);
+    if (server.running()) server.kill();
+    server.cleanup();
+    deleteInstance(r->instance);
 }

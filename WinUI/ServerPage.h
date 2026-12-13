@@ -6,6 +6,9 @@
 #include <cmath>
 #include <optional>
 
+#include <set>
+
+#include "ConsoleMirror.h"
 #include "Core.h"
 #include "Instances.h"
 #include "UiHelpers.h"
@@ -19,7 +22,7 @@ struct ServerPage {
     Dispatching::DispatcherQueueTimer autosaveTimer{nullptr};
     Grid root{nullptr};
     ListView worldList{nullptr};
-    ListView logList{nullptr};
+    ListView consoleList{nullptr};
     InfoBar status{nullptr};
     Button btnStart{nullptr};
     std::vector<Control> stoppedOnly;  // activos solo con el servidor apagado
@@ -42,33 +45,113 @@ struct ServerPage {
         queue.TryEnqueue([fn]() { fn(); });
     }
 
+    // ------------------------------------------------------------ consola
+
+    struct ConsoleLine {
+        std::wstring text;
+        LineKind kind;
+    };
+    std::deque<ConsoleLine> consoleHistory;  // para volver a mostrarla al reconstruir la pagina
+    std::set<std::wstring> players;          // conectados segun la consola
+    InfoBar eventBar{nullptr};
+    TextBlock playersText{nullptr};
+    Dispatching::DispatcherQueueTimer eventTimer{nullptr};
+
+    // Mensajes de la app (gris, con [app]).
     void log(const std::wstring& text) {
-        SYSTEMTIME t;
-        GetLocalTime(&t);
-        wchar_t ts[16];
-        swprintf(ts, 16, L"%02d:%02d:%02d  ", t.wHour, t.wMinute, t.wSecond);
-        std::wstring line = ts + text;
+        ui([this, text]() { addConsoleLine(L"[app] " + text, LineKind::App); });
+    }
+
+    // Lineas reales de la ventana del servidor (llegan desde otro hilo).
+    void onServerConsoleLine(const std::wstring& line) {
         ui([this, line]() {
-            logHistory.push_back(line);
-            while (logHistory.size() > 500) logHistory.pop_front();
-            appendLogLine(line);
+            LineKind kind = classifyLine(line);
+            addConsoleLine(line, kind);
+            auto who = playerFromLine(line, kind);
+            if (kind == LineKind::Join && who) {
+                players.insert(*who);
+                showEvent(InfoBarSeverity::Success, *who + L" entro al servidor");
+            } else if (kind == LineKind::Leave && who) {
+                players.erase(*who);
+                showEvent(InfoBarSeverity::Warning, *who + L" salio del servidor");
+            }
+            updatePlayers();
         });
     }
 
-    std::deque<std::wstring> logHistory;  // para volver a mostrarlo al reconstruir la pagina
+    // Progreso que el servidor reescribe ("Settling liquids 45%"): mismo texto sin numeros.
+    static std::wstring progressStem(const std::wstring& line) {
+        if (line.find(L'%') == std::wstring::npos) return L"";
+        std::wstring stem;
+        for (wchar_t c : line)
+            if (!iswdigit(c) && c != L'.' && c != L'%') stem.push_back(c);
+        return stem;
+    }
 
-    void appendLogLine(const std::wstring& line) {
-        {
-            TextBlock tb;
-            tb.Text(line);
-            tb.TextWrapping(TextWrapping::Wrap);
-            tb.FontFamily(Media::FontFamily(L"Cascadia Mono, Consolas"));
-            tb.FontSize(13);
-            auto items = logList.Items();
-            items.Append(tb);
-            while (items.Size() > 500) items.RemoveAt(0);
-            logList.ScrollIntoView(tb);
+    void addConsoleLine(const std::wstring& text, LineKind kind) {
+        std::wstring stem = progressStem(text);
+        if (!stem.empty() && !consoleHistory.empty() && progressStem(consoleHistory.back().text) == stem) {
+            consoleHistory.back().text = text;  // como en la ventana real: la misma linea se actualiza
+            if (consoleList && consoleList.Items().Size() > 0)
+                consoleList.Items().GetAt(consoleList.Items().Size() - 1).as<TextBlock>().Text(text);
+            return;
         }
+        consoleHistory.push_back({text, kind});
+        while (consoleHistory.size() > 3000) consoleHistory.pop_front();
+        appendConsoleItem(consoleHistory.back());
+    }
+
+    static Media::SolidColorBrush kindBrush(LineKind k) {
+        switch (k) {
+            case LineKind::Join:
+            case LineKind::Started: return solidBrush(0x4E, 0xC9, 0x66);
+            case LineKind::Leave: return solidBrush(0xE5, 0xA4, 0x45);
+            case LineKind::Chat: return solidBrush(0x5C, 0xC8, 0xF0);
+            case LineKind::Error: return solidBrush(0xF2, 0x6B, 0x6B);
+            case LineKind::Warning: return solidBrush(0xE8, 0xC1, 0x5A);
+            case LineKind::App: return solidBrush(0x8A, 0x8A, 0x8A);
+            default: return solidBrush(0xCC, 0xCC, 0xCC);
+        }
+    }
+
+    void appendConsoleItem(const ConsoleLine& line) {
+        if (!consoleList) return;
+        TextBlock tb;
+        tb.Text(line.text);
+        tb.TextWrapping(TextWrapping::Wrap);
+        tb.FontFamily(Media::FontFamily(L"Cascadia Mono, Consolas"));
+        tb.FontSize(13);
+        tb.Foreground(kindBrush(line.kind));
+        if (line.kind == LineKind::Join || line.kind == LineKind::Leave || line.kind == LineKind::Started)
+            tb.FontWeight(winrt::Microsoft::UI::Text::FontWeights::SemiBold());
+        auto items = consoleList.Items();
+        items.Append(tb);
+        while (items.Size() > 3000) items.RemoveAt(0);
+        consoleList.ScrollIntoView(tb);
+    }
+
+    void showEvent(InfoBarSeverity sev, const std::wstring& msg) {
+        if (!eventBar) return;
+        eventBar.Severity(sev);
+        eventBar.Title(msg);
+        eventBar.IsOpen(true);
+        if (!eventTimer) {
+            eventTimer = queue.CreateTimer();
+            eventTimer.Interval(std::chrono::seconds(8));
+            eventTimer.IsRepeating(false);
+            eventTimer.Tick([this](auto&&, auto&&) {
+                if (eventBar) eventBar.IsOpen(false);
+            });
+        }
+        eventTimer.Stop();
+        eventTimer.Start();
+    }
+
+    void updatePlayers() {
+        if (!playersText) return;
+        std::wstring names;
+        for (auto& p : players) names += (names.empty() ? L"" : L", ") + p;
+        playersText.Text(L"Jugadores: " + std::to_wstring(players.size()) + (names.empty() ? L"" : L"  (" + names + L")"));
     }
 
     // Trabajo que bloquea (mandar comandos, esperar guardado) va fuera del hilo de la interfaz.
@@ -99,8 +182,9 @@ struct ServerPage {
         refreshProfiles();
         refreshWorlds();
         setState(state);  // al reconstruir (idioma/tema) el servidor puede estar encendido
-        for (auto& line : logHistory) appendLogLine(line);
-        if (logHistory.empty()) log(L"Listo. Elige un mundo y pulsa Iniciar servidor.");
+        for (auto& line : consoleHistory) appendConsoleItem(line);
+        updatePlayers();
+        if (consoleHistory.empty()) log(L"Listo. Elige un mundo y pulsa Iniciar servidor.");
         return root;
     }
 
@@ -162,7 +246,14 @@ struct ServerPage {
         status = InfoBar();
         status.IsOpen(true);
         status.IsClosable(false);
-        g.Children().Append(status);
+        eventBar = InfoBar();
+        eventBar.IsClosable(true);
+        eventBar.IsOpen(false);
+        StackPanel bars;
+        bars.Spacing(8);
+        bars.Children().Append(status);
+        bars.Children().Append(eventBar);
+        g.Children().Append(bars);
 
         // Acciones del servidor
         StackPanel actions;
@@ -207,39 +298,84 @@ struct ServerPage {
         auto bBan = makeButton(L"\uE733", L"Banear", [this] { confirmBan(); });
         actions.Children().Append(inputRow(txtPlayer, {bKick, bBan}));
 
-        txtCmd = TextBox();
-        txtCmd.PlaceholderText(L"Otro comando del servidor (help, time, motd...)");
-        std::function<void()> raw = [this] {
-            auto c = trim(std::wstring(txtCmd.Text()));
-            if (c.empty()) return;
-            txtCmd.Text(L"");
-            sendCommand(c, L"> " + c);
-        };
-        auto bCmd = makeButton(L"\uE756", L"Enviar", raw);
-        onEnter(txtCmd, raw);
-        actions.Children().Append(inputRow(txtCmd, {bCmd}));
-
         auto actionsCard = card(actions);
         Grid::SetRow(actionsCard, 1);
         g.Children().Append(actionsCard);
 
-        // Registro
-        Grid logGrid;
-        logGrid.RowSpacing(8);
-        RowDefinition r0;
-        r0.Height(GridLengthHelper::Auto());
-        RowDefinition r1;
-        r1.Height(GridLengthHelper::FromValueAndType(1, GridUnitType::Star));
-        logGrid.RowDefinitions().Append(r0);
-        logGrid.RowDefinitions().Append(r1);
-        logGrid.Children().Append(heading(L"Registro"));
-        logList = ListView();
-        logList.SelectionMode(ListViewSelectionMode::None);
-        Grid::SetRow(logList, 1);
-        logGrid.Children().Append(logList);
-        auto logCard = card(logGrid);
-        Grid::SetRow(logCard, 2);
-        g.Children().Append(logCard);
+        // Consola: lo mismo que la ventana del servidor, con colores
+        Grid con;
+        con.RowSpacing(8);
+        for (auto len : {GridLengthHelper::Auto(), GridLengthHelper::FromValueAndType(1, GridUnitType::Star),
+                         GridLengthHelper::Auto()}) {
+            RowDefinition r;
+            r.Height(len);
+            con.RowDefinitions().Append(r);
+        }
+        Grid head;
+        ColumnDefinition h0;
+        h0.Width(GridLengthHelper::FromValueAndType(1, GridUnitType::Star));
+        ColumnDefinition h1;
+        h1.Width(GridLengthHelper::Auto());
+        head.ColumnDefinitions().Append(h0);
+        head.ColumnDefinitions().Append(h1);
+        head.Children().Append(heading(L"Consola"));
+        playersText = TextBlock();
+        playersText.VerticalAlignment(VerticalAlignment::Center);
+        playersText.Opacity(0.8);
+        Grid::SetColumn(playersText, 1);
+        head.Children().Append(playersText);
+        con.Children().Append(head);
+
+        Border term;
+        term.Background(solidBrush(0x0C, 0x0C, 0x0C));
+        term.BorderBrush(solidBrush(0x2A, 0x2A, 0x2A));
+        term.BorderThickness(ThicknessHelper::FromUniformLength(1));
+        term.CornerRadius(CornerRadiusHelper::FromUniformRadius(6));
+        term.Padding(ThicknessHelper::FromLengths(4, 4, 4, 4));
+        term.RequestedTheme(ElementTheme::Dark);  // la consola siempre oscura, como un terminal
+        consoleList = ListView();
+        consoleList.SelectionMode(ListViewSelectionMode::None);
+        term.Child(consoleList);
+        Grid::SetRow(term, 1);
+        con.Children().Append(term);
+
+        Grid prompt;
+        prompt.ColumnSpacing(8);
+        ColumnDefinition p0;
+        p0.Width(GridLengthHelper::Auto());
+        ColumnDefinition p1;
+        p1.Width(GridLengthHelper::FromValueAndType(1, GridUnitType::Star));
+        ColumnDefinition p2;
+        p2.Width(GridLengthHelper::Auto());
+        prompt.ColumnDefinitions().Append(p0);
+        prompt.ColumnDefinitions().Append(p1);
+        prompt.ColumnDefinitions().Append(p2);
+        TextBlock caret;
+        caret.Text(L">");
+        caret.FontFamily(Media::FontFamily(L"Cascadia Mono, Consolas"));
+        caret.VerticalAlignment(VerticalAlignment::Center);
+        prompt.Children().Append(caret);
+        txtCmd = TextBox();
+        txtCmd.FontFamily(Media::FontFamily(L"Cascadia Mono, Consolas"));
+        txtCmd.PlaceholderText(L"Comando del servidor (help, playing, time, motd...)");
+        std::function<void()> raw = [this] {
+            auto c = trim(std::wstring(txtCmd.Text()));
+            if (c.empty()) return;
+            txtCmd.Text(L"");
+            sendCommand(c, L"");  // la respuesta aparece sola en la consola
+        };
+        onEnter(txtCmd, raw);
+        Grid::SetColumn(txtCmd, 1);
+        prompt.Children().Append(txtCmd);
+        auto bCmd = makeButton(L"\uE724", L"Enviar", raw);
+        Grid::SetColumn(bCmd, 2);
+        prompt.Children().Append(bCmd);
+        Grid::SetRow(prompt, 2);
+        con.Children().Append(prompt);
+
+        auto conCard = card(con);
+        Grid::SetRow(conCard, 2);
+        g.Children().Append(conCard);
 
         runningOnly = {bSave, bBackup, bPlayers, bDay, bNight, bConsole, bStop, txtSay, bSay,
                        txtPlayer, bKick, bBan, txtCmd, bCmd};
@@ -347,7 +483,10 @@ struct ServerPage {
         // lo que cambiaria tambien los mods de tu juego: se guarda y se repone al terminar.
         enabledBefore = readFile(enabledJsonPath(runningSaveDir));
 
-        server.onLog = [this](const std::wstring& s) { log(L"[servidor] " + s); };
+        server.onLog = nullptr;  // la consola espejo ya muestra todo lo del servidor
+        server.onConsoleLine = [this](const std::wstring& l) { onServerConsoleLine(l); };
+        players.clear();
+        updatePlayers();
         server.onStarted = [this] {
             ui([this] {
                 setState(State::Ready);
@@ -376,6 +515,8 @@ struct ServerPage {
     void serverExited() {
         if (autosaveTimer) autosaveTimer.Stop();
         server.cleanup();
+        players.clear();
+        updatePlayers();
         if (!enabledBefore.empty() && readFile(enabledJsonPath(runningSaveDir)) != enabledBefore) {
             writeFile(enabledJsonPath(runningSaveDir), enabledBefore);
             log(L"El servidor cambio tu lista de mods activados (algun mod fallo al cargar); la deje como estaba.");

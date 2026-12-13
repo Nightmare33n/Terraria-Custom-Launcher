@@ -261,12 +261,79 @@ static std::wstring fromHex(const std::wstring& h) {
 }
 
 bool isHelperInvocation(int argc, wchar_t** argv) {
-    return argc >= 4 && (std::wstring(argv[1]) == L"--enviar" || std::wstring(argv[1]) == L"--preparar");
+    return argc >= 4 && (std::wstring(argv[1]) == L"--enviar" || std::wstring(argv[1]) == L"--preparar" ||
+                         std::wstring(argv[1]) == L"--espejo");
+}
+
+// Espejo: engancharse a la consola del servidor y mandar por stdout (UTF-8) cada linea nueva que aparezca.
+static int mirrorMain(DWORD pid) {
+    HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);  // la tuberia hacia la app (antes de engancharse)
+    HANDLE server = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    FreeConsole();
+    if (!AttachConsole(pid)) return 2;
+    SetConsoleCtrlHandler(nullptr, TRUE);  // que Ctrl+C en esa ventana no cierre el espejo
+    HANDLE con = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                             OPEN_EXISTING, 0, nullptr);
+    if (con == INVALID_HANDLE_VALUE) return 3;
+    CONSOLE_SCREEN_BUFFER_INFO info{};
+    if (GetConsoleScreenBufferInfo(con, &info) && info.dwSize.Y < 9999)
+        SetConsoleScreenBufferSize(con, COORD{info.dwSize.X, 9999});
+
+    auto readRow = [&](SHORT y, SHORT width) {
+        std::wstring buf(width, L' ');
+        DWORD got = 0;
+        ReadConsoleOutputCharacterW(con, buf.data(), width, COORD{0, y}, &got);
+        buf.resize(got);
+        while (!buf.empty() && (buf.back() == L' ' || buf.back() == L'\0')) buf.pop_back();
+        return buf;
+    };
+    auto emit = [&](const std::wstring& line) {
+        std::string u = toUtf8(line) + "\n";
+        DWORD written = 0;
+        return WriteFile(out, u.data(), (DWORD)u.size(), &written, nullptr) != 0;
+    };
+
+    SHORT next = 0;           // siguiente fila por mandar
+    std::wstring lastSent;    // para reubicarse si la consola se desplaza (bufer lleno)
+    bool haveLast = false;
+    while (true) {
+        bool serverGone = server && WaitForSingleObject(server, 0) == WAIT_OBJECT_0;
+        if (!GetConsoleScreenBufferInfo(con, &info)) break;
+        SHORT width = info.dwSize.X, cursor = info.dwCursorPosition.Y;
+        if (haveLast && next > 0 && readRow(next - 1, width) != lastSent) {
+          if (cursor < next - 1) {
+            // El cursor subio: la pantalla se limpio (tModLoader hace Console.Clear al terminar de cargar).
+            next = 0;
+          } else {
+            // Bufer lleno: el texto se desplazo hacia arriba; buscar la ultima linea mandada.
+            SHORT found = -1;
+            for (SHORT y = cursor; y >= 0 && y >= cursor - 400; y--)
+                if (readRow(y, width) == lastSent) {
+                    found = y;
+                    break;
+                }
+            next = found >= 0 ? (SHORT)(found + 1) : cursor;
+          }
+        }
+        // Lineas completas: todas las anteriores al cursor (la del cursor puede estar a medio escribir).
+        SHORT until = serverGone ? (SHORT)(cursor + 1) : cursor;
+        for (SHORT y = next; y < until; y++) {
+            lastSent = readRow(y, width);
+            haveLast = true;
+            if (!emit(lastSent)) return 0;  // la app cerro la tuberia
+        }
+        if (until > next) next = until;
+        if (serverGone) break;
+        Sleep(300);
+    }
+    if (server) CloseHandle(server);
+    return 0;
 }
 
 int helperMain(int, wchar_t** argv) {
     std::wstring mode = argv[1];
     DWORD pid = (DWORD)std::wcstoul(argv[2], nullptr, 10);
+    if (mode == L"--espejo") return mirrorMain(pid);
     std::wstring text = std::wstring(argv[3]) == L"-" ? L"" : fromHex(argv[3]);
 
     FreeConsole();
@@ -420,6 +487,7 @@ DWORD Server::leftoverProcesses() const {
 }
 
 void Server::kill() {
+    if (mirrorProc_) TerminateProcess(mirrorProc_, 0);
     if (inJob_) TerminateJobObject(job_, 1);
     if (process_) TerminateProcess(process_, 1);  // por si no se pudo meter en el Job
 }
@@ -431,8 +499,65 @@ Server::~Server() {
     else watcher_.detach();
 }
 
+void Server::startMirror() {
+    SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+    HANDLE rd, wr;
+    if (!CreatePipe(&rd, &wr, &sa, 0)) return;
+    SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+    wchar_t exe[MAX_PATH];
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring cmd = L"\"" + std::wstring(exe) + L"\" --espejo " + std::to_wstring(pid_) + L" -";
+    std::vector<wchar_t> buf(cmd.begin(), cmd.end());
+    buf.push_back(L'\0');
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = wr;
+    si.hStdError = wr;
+    PROCESS_INFORMATION pi{};
+    BOOL ok = CreateProcessW(nullptr, buf.data(), nullptr, nullptr, TRUE, DETACHED_PROCESS, nullptr, nullptr, &si, &pi);
+    CloseHandle(wr);
+    if (!ok) {
+        CloseHandle(rd);
+        return;
+    }
+    CloseHandle(pi.hThread);
+    mirrorProc_ = pi.hProcess;
+    mirrorReader_ = std::thread([this, rd] {
+        std::string pending;
+        char chunk[4096];
+        DWORD got = 0;
+        while (ReadFile(rd, chunk, sizeof(chunk), &got, nullptr) && got > 0) {
+            pending.append(chunk, got);
+            size_t nl;
+            while ((nl = pending.find('\n')) != std::string::npos) {
+                std::wstring line = fromUtf8(pending.substr(0, nl));
+                pending.erase(0, nl + 1);
+                if (onConsoleLine) {
+                    try {
+                        onConsoleLine(line);
+                    } catch (...) {
+                    }
+                }
+            }
+        }
+        CloseHandle(rd);
+    });
+}
+
+void Server::stopMirror() {
+    if (mirrorProc_) {
+        // Normalmente sale solo al terminar el servidor; si no, se cierra.
+        if (WaitForSingleObject(mirrorProc_, 3000) == WAIT_TIMEOUT) TerminateProcess(mirrorProc_, 0);
+        CloseHandle(mirrorProc_);
+        mirrorProc_ = nullptr;
+    }
+    if (mirrorReader_.joinable()) mirrorReader_.join();
+}
+
 void Server::cleanup() {
     if (watcher_.joinable()) watcher_.join();
+    stopMirror();
     if (process_) CloseHandle(process_);
     if (job_) CloseHandle(job_);
     process_ = nullptr;
@@ -444,6 +569,7 @@ void Server::cleanup() {
 void Server::watch() {
     std::this_thread::sleep_for(1500ms);  // deja que la consola exista
     runHelper(L"--preparar", pid_, L"");
+    startMirror();
     auto safePoll = [this] {
         try {
             pollLog();
