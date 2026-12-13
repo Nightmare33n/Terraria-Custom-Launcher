@@ -14,6 +14,7 @@
 #include "SettingsPage.h"
 #include "Strings.h"
 #include "Updater.h"
+#include "Ddns.h"
 #include "UiHelpers.h"
 
 // ---------------------------------------------------------------- ventana principal
@@ -190,6 +191,96 @@ struct MainWindow {
         window.Close();  // el actualizador espera a que la app se cierre, copia y la vuelve a abrir
     }
 
+    // ------------------------------------------------------------ DNS dinamico (DuckDNS)
+
+    Dispatching::DispatcherQueueTimer ddnsTimer{nullptr};
+    TextBlock ddnsStatus{nullptr};
+    std::wstring ddnsLastText;
+
+    void setDdnsStatus(const std::wstring& t) {
+        ddnsLastText = t;
+        if (ddnsStatus) ddnsStatus.Text(t);
+    }
+
+    // Avisa a DuckDNS (en segundo plano). Sin "ip": DuckDNS usa la IP publica actual.
+    void runDdnsUpdate() {
+        Config c = loadConfig();
+        if (!c.ddnsEnabled) return;
+        std::wstring domain = c.ddnsDomain, token = unprotectSecret(c.ddnsTokenStored);
+        auto q = Dispatching::DispatcherQueue::GetForCurrentThread();
+        runInBackground(
+            [this, domain, token, q] {
+                auto r = updateDuckDns(domain, token);
+                auto d = normalizeDuckDomain(domain);
+                std::wstring text = r.ok ? trf("ddns.ok", {(d ? *d : domain) + L".duckdns.org", r.ip}) : r.error;
+                q.TryEnqueue([this, text] { setDdnsStatus(text); });
+            },
+            nullptr);
+    }
+
+    void startDdnsTimer() {
+        if (!ddnsTimer) {
+            ddnsTimer = Dispatching::DispatcherQueue::GetForCurrentThread().CreateTimer();
+            ddnsTimer.Interval(std::chrono::minutes(5));
+            ddnsTimer.Tick([this](auto&&, auto&&) { runDdnsUpdate(); });
+        }
+        ddnsTimer.Start();
+        runDdnsUpdate();
+    }
+
+    UIElement buildDdnsSection() {
+        Config c = loadConfig();
+        StackPanel p;
+        p.Spacing(12);
+        p.Children().Append(heading(tr("ddns.title")));
+        TextBlock desc;
+        desc.Text(tr("ddns.desc"));
+        desc.TextWrapping(TextWrapping::Wrap);
+        desc.Opacity(0.8);
+        p.Children().Append(desc);
+        ToggleSwitch on;
+        on.Header(box_value(tr("ddns.enable")));
+        on.IsOn(c.ddnsEnabled);
+        TextBox domain;
+        domain.Header(box_value(tr("ddns.domain")));
+        domain.PlaceholderText(L"nightmare");
+        domain.Text(c.ddnsDomain);
+        domain.MaxWidth(360);
+        domain.HorizontalAlignment(HorizontalAlignment::Left);
+        PasswordBox token;
+        token.Header(box_value(tr("ddns.token")));
+        token.PlaceholderText(c.ddnsTokenStored.empty() ? L"xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" : tr("ddns.tokensaved"));
+        token.MaxWidth(360);
+        token.HorizontalAlignment(HorizontalAlignment::Left);
+        ddnsStatus = TextBlock();
+        ddnsStatus.TextWrapping(TextWrapping::Wrap);
+        ddnsStatus.Opacity(0.85);
+        ddnsStatus.Text(ddnsLastText);
+        auto save = makeButton(L"\uE74E", tr("ddns.savetest"), [this, on, domain, token] {
+            auto d = normalizeDuckDomain(std::wstring(domain.Text()));
+            if (on.IsOn() && !d) {
+                setDdnsStatus(tr("ddns.err.config"));
+                return;
+            }
+            std::wstring newToken(token.Password());
+            updateConfig([&](Config& x) {
+                x.ddnsEnabled = on.IsOn();
+                x.ddnsDomain = d ? *d : std::wstring(domain.Text());
+                if (!newToken.empty()) x.ddnsTokenStored = protectSecret(newToken);  // vacio = se conserva el guardado
+            });
+            token.Password(L"");
+            if (on.IsOn()) {
+                setDdnsStatus(tr("ddns.checking"));
+                startDdnsTimer();
+            } else {
+                if (ddnsTimer) ddnsTimer.Stop();
+                setDdnsStatus(L"");
+            }
+        });
+        for (UIElement e : std::initializer_list<UIElement>{on, domain, token, save, ddnsStatus}) p.Children().Append(e);
+        return card(p);
+    }
+
     UIElement buildUpdatesSection() {
         StackPanel p;
         p.Spacing(12);
@@ -245,6 +336,8 @@ struct MainWindow {
         modpacksPage.onInstancesChanged = [this] { serverPage.refreshProfiles(); };
         modpacksPage.isHosting = [this](const fs::path& dir) { return serverPage.hosting(dir); };
         settingsPage.buildUpdates = [this] { return buildUpdatesSection(); };
+        settingsPage.buildDdns = [this] { return buildDdnsSection(); };
+        serverPage.onServerStarting = [this] { runDdnsUpdate(); };
         settingsPage.onAppearanceChanged = [this] {
             // Reconstruir con el idioma/tema nuevo, quedandose en Ajustes; el servidor sigue igual.
             auto q = Dispatching::DispatcherQueue::GetForCurrentThread();
@@ -261,6 +354,7 @@ struct MainWindow {
         registerTmpackAssociation();
         if (g_pendingFile) openTmpack(*g_pendingFile);
         if (loadConfig().checkUpdates) checkForUpdates(false);
+        if (loadConfig().ddnsEnabled) startDdnsTimer();
     }
 
     // Arma toda la interfaz con el idioma y el tema de la configuracion. selected: 0 servidor, 1 modpacks, 2 ajustes.

@@ -10,6 +10,7 @@
 #include <tuple>
 
 #include "ConsoleMirror.h"
+#include "Ddns.h"
 #include "GameArt.h"
 #include "GameFiles.h"
 #include "Strings.h"
@@ -38,6 +39,7 @@ struct ServerPage {
     std::optional<fs::path> runningSaveDir;  // perfil del servidor en marcha
     bool loadingProfiles = false;
     std::function<void()> afterStop;         // al cerrarse el servidor (p. ej. salir de la app)
+    std::function<void()> onServerStarting;  // p. ej. actualizar el DNS dinamico
 
     std::vector<fs::path> worlds;
     Config cfg;
@@ -413,9 +415,12 @@ struct ServerPage {
             case State::Ready: {
                 status.Severity(InfoBarSeverity::Success);
                 status.Title(tr("srv.online"));
+                Config live = loadConfig();  // el DNS se configura en Ajustes
+                auto dns = live.ddnsEnabled ? normalizeDuckDomain(live.ddnsDomain) : std::nullopt;
                 std::wstring how = cfg.connection == L"steam-friends"  ? tr("srv.howfriends")
                                    : cfg.connection == L"steam-private" ? tr("srv.howprivate")
-                                                                        : tr("srv.howip") + where + L".  ";
+                                   : dns ? trf("srv.howdns", {*dns + L".duckdns.org", std::to_wstring(cfg.port)})
+                                         : tr("srv.howip") + where + L".  ";
                 status.Message(server.world().stem().wstring() + L"  -  " + how + tr("srv.youip") + where + L".");
                 break;
             }
@@ -551,6 +556,7 @@ struct ServerPage {
         server.onExited = [this] { ui([this] { serverExited(); }); };
 
         if (cfg.connection == L"ip") checkFirewall();
+        if (onServerStarting) onServerStarting();
         if (!server.start(cfg, opts)) {
             setState(State::Stopped);
             return;

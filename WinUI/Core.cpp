@@ -118,6 +118,9 @@ std::string serializeConfig(const Config& c) {
     line("tema", c.theme);
     line("idioma", c.language);
     line("buscar_actualizaciones", c.checkUpdates ? L"1" : L"0");
+    line("ddns_activo", c.ddnsEnabled ? L"1" : L"0");
+    line("ddns_dominio", c.ddnsDomain);
+    line("ddns_token", c.ddnsTokenStored);  // cifrado con DPAPI
     return s;
 }
 
@@ -159,6 +162,9 @@ Config parseConfig(const std::string& text) {
         else if (k == "tema") c.theme = v;
         else if (k == "idioma") c.language = v;
         else if (k == "buscar_actualizaciones") c.checkUpdates = v != L"0";
+        else if (k == "ddns_activo") c.ddnsEnabled = v == L"1";
+        else if (k == "ddns_dominio") c.ddnsDomain = v;
+        else if (k == "ddns_token") c.ddnsTokenStored = v;
     }
     if (c.theme != L"light" && c.theme != L"dark" && c.theme != L"oled") c.theme = L"system";
     if (c.language != L"es" && c.language != L"en" && c.language != L"ja") c.language.clear();

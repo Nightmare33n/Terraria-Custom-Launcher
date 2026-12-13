@@ -26,6 +26,9 @@ struct Config {
     std::wstring theme = L"system";  // system | light | dark | oled
     std::wstring language;           // es | en | ja | "" (= idioma de Windows)
     bool checkUpdates = true;
+    bool ddnsEnabled = false;
+    std::wstring ddnsDomain;       // subdominio de duckdns.org
+    std::wstring ddnsTokenStored;  // token cifrado (DPAPI, base64)
 };
 
 Config loadConfig();

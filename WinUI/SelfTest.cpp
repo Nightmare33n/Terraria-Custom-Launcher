@@ -19,6 +19,7 @@
 #include "Xnb.h"
 #include "GameFiles.h"
 #include "GameArt.h"
+#include "Ddns.h"
 #include <algorithm>
 #include <iterator>
 
@@ -1163,4 +1164,46 @@ TEST(firewall_check_readonly) {
     fs::path dotnet = fs::path(loadConfig().tmlPath) / L"dotnet" / L"dotnet.exe";
     CHECK(firewallAllowsInbound(dotnet), L"el servidor de tModLoader deberia estar permitido (regla creada por el usuario)");
     CHECK(!firewallAllowsInbound(L"C:\\no\\existe\\programa.exe"), L"un programa sin reglas no esta permitido");
+}
+
+// ---------------------------------------------------------------- DNS dinamico (DuckDNS)
+
+TEST(ddns_secret_roundtrip) {
+    std::wstring token = L"a1b2c3d4-1111-2222-3333-444455556666";
+    std::wstring stored = protectSecret(token);
+    CHECK(!stored.empty(), L"no se cifro");
+    CHECK(stored.find(token) == std::wstring::npos && stored.find(L"a1b2c3d4") == std::wstring::npos, L"el token se ve en claro");
+    CHECK(unprotectSecret(stored) == token, L"no se descifro igual");
+    CHECK(unprotectSecret(L"basura!!") .empty(), L"basura deberia dar vacio");
+}
+
+TEST(ddns_parse_and_domain) {
+    auto a = parseDuckResponse("OK\n203.0.113.7\n\nUPDATED");
+    CHECK(a.ok && a.ip == L"203.0.113.7" && a.changed, L"UPDATED");
+    auto b = parseDuckResponse("OK\n203.0.113.7\n\nNOCHANGE");
+    CHECK(b.ok && !b.changed, L"NOCHANGE");
+    CHECK(!parseDuckResponse("KO").ok, L"KO");
+    CHECK(!parseDuckResponse("<html>error</html>").ok, L"basura");
+    CHECK(normalizeDuckDomain(L"Nightmare.duckdns.org") == std::optional<std::wstring>(L"nightmare"), L"normalizar");
+    CHECK(normalizeDuckDomain(L"mi-servidor") == std::optional<std::wstring>(L"mi-servidor"), L"con guion");
+    CHECK(!normalizeDuckDomain(L"mal nombre").has_value() && !normalizeDuckDomain(L"").has_value() && !normalizeDuckDomain(L"a&b=c").has_value(), L"invalidos");
+    CHECK(duckUpdatePath(L"nightmare", L"tok") == L"/update?domains=nightmare&token=tok&verbose=true", duckUpdatePath(L"nightmare", L"tok"));
+}
+
+TEST(ddns_config_roundtrip) {
+    Config c;
+    c.ddnsEnabled = true;
+    c.ddnsDomain = L"nightmare";
+    c.ddnsTokenStored = protectSecret(L"tok-123");
+    Config b = parseConfig(serializeConfig(c));
+    CHECK(b.ddnsEnabled && b.ddnsDomain == L"nightmare", L"dominio");
+    CHECK(unprotectSecret(b.ddnsTokenStored) == L"tok-123", L"token");
+    CHECK(serializeConfig(c).find("tok-123") == std::string::npos, L"token en claro en servidor.ini");
+}
+
+TEST(ddns_live_bad_token) {
+    // Token inventado: DuckDNS debe responder KO (no se manda nada del usuario).
+    auto r = updateDuckDns(L"zz-prueba-inexistente", L"00000000-0000-0000-0000-000000000000");
+    CHECK(!r.ok, L"un token falso no deberia funcionar");
+    CHECK(!r.error.empty(), L"deberia explicar el error");
 }

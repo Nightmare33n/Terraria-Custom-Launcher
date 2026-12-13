@@ -10,6 +10,7 @@
 struct SettingsPage {
     std::function<void()> onAppearanceChanged;  // tema o idioma cambiados: la ventana se reconstruye
     std::function<UIElement()> buildUpdates;    // seccion de actualizaciones (la arma la ventana)
+    std::function<UIElement()> buildDdns;       // seccion del DNS dinamico (la arma la ventana)
     Grid root{nullptr};
     bool loading = false;
 
@@ -70,6 +71,7 @@ struct SettingsPage {
         look.Children().Append(cLang);
         p.Children().Append(card(look));
 
+        if (buildDdns) p.Children().Append(buildDdns());
         if (buildUpdates) p.Children().Append(buildUpdates());
 
         sv.Content(p);
