@@ -1,4 +1,5 @@
 #include "corepch.h"
+#include <netfw.h>
 #include "Strings.h"
 #include "Core.h"
 
@@ -217,6 +218,77 @@ static void pruneBackups(const fs::path& dir, int keep) {
         fs::remove_all(dirs.front(), ec);
         dirs.erase(dirs.begin());
     }
+}
+
+static std::wstring lowerPath(const std::wstring& p) {
+    wchar_t buf[MAX_PATH * 2];
+    DWORD n = ExpandEnvironmentStringsW(p.c_str(), buf, MAX_PATH * 2);
+    std::wstring e = (n > 0 && n < MAX_PATH * 2) ? std::wstring(buf) : p;
+    return lower(e);
+}
+
+bool firewallAllowsInbound(const fs::path& program) {
+    winrt::com_ptr<INetFwPolicy2> policy;
+    if (FAILED(CoCreateInstance(__uuidof(NetFwPolicy2), nullptr, CLSCTX_INPROC_SERVER, __uuidof(INetFwPolicy2), policy.put_void())))
+        return false;
+    long current = 0;
+    policy->get_CurrentProfileTypes(&current);
+    winrt::com_ptr<INetFwRules> rules;
+    if (FAILED(policy->get_Rules(rules.put()))) return false;
+    winrt::com_ptr<IUnknown> unk;
+    if (FAILED(rules->get__NewEnum(unk.put()))) return false;
+    auto en = unk.try_as<IEnumVARIANT>();
+    if (!en) return false;
+    std::wstring target = lowerPath(program.wstring());
+    bool allowed = false, blocked = false;
+    VARIANT v;
+    VariantInit(&v);
+    ULONG got = 0;
+    while (en->Next(1, &v, &got) == S_OK && got == 1) {
+        winrt::com_ptr<INetFwRule> rule;
+        if (v.vt == VT_DISPATCH && v.pdispVal) v.pdispVal->QueryInterface(__uuidof(INetFwRule), rule.put_void());
+        VariantClear(&v);
+        if (!rule) continue;
+        VARIANT_BOOL enabled = VARIANT_FALSE;
+        NET_FW_RULE_DIRECTION dir;
+        NET_FW_ACTION action;
+        long profiles = 0, protocol = 0;
+        BSTR app = nullptr;
+        rule->get_Enabled(&enabled);
+        rule->get_Direction(&dir);
+        rule->get_Action(&action);
+        rule->get_Profiles(&profiles);
+        rule->get_Protocol(&protocol);
+        rule->get_ApplicationName(&app);
+        std::wstring appName = app ? app : L"";
+        SysFreeString(app);
+        if (!enabled || dir != NET_FW_RULE_DIR_IN || !(profiles & current)) continue;
+        if (protocol != NET_FW_IP_PROTOCOL_TCP && protocol != NET_FW_IP_PROTOCOL_ANY) continue;
+        if (appName.empty() || lowerPath(appName) != target) continue;
+        if (action == NET_FW_ACTION_BLOCK) blocked = true;  // bloquear gana sobre permitir
+        else allowed = true;
+    }
+    return allowed && !blocked;
+}
+
+bool addFirewallRule(const fs::path& program, int port) {
+    // New-NetFirewallRule necesita administrador: Windows muestra su aviso (UAC).
+    std::wstring prog = program.wstring();
+    std::wstring quoted;
+    for (wchar_t c : prog) quoted += c == L'\'' ? std::wstring(L"''") : std::wstring(1, c);
+    std::wstring cmd = L"-NoProfile -WindowStyle Hidden -Command \"New-NetFirewallRule -DisplayName 'Terraria Custom Launcher - servidor (TCP " +
+                       std::to_wstring(port) + L")' -Direction Inbound -Program '" + quoted +
+                       L"' -Protocol TCP -LocalPort " + std::to_wstring(port) + L" -Action Allow -Profile Private,Public\"";
+    SHELLEXECUTEINFOW sei{sizeof(sei)};
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+    sei.lpVerb = L"runas";
+    sei.lpFile = L"powershell.exe";
+    sei.lpParameters = cmd.c_str();
+    sei.nShow = SW_HIDE;
+    if (!ShellExecuteExW(&sei) || !sei.hProcess) return false;  // rechazado en el aviso
+    WaitForSingleObject(sei.hProcess, 60000);
+    CloseHandle(sei.hProcess);
+    return firewallAllowsInbound(program);
 }
 
 bool backupWorld(const fs::path& world, int keep) {

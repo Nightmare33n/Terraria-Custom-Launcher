@@ -56,6 +56,12 @@ void logInfo(const std::wstring& text);
 
 bool backupWorld(const fs::path& world, int keep);
 
+// Firewall de Windows: true si hay una regla de entrada activa que deja pasar a programa por TCP en el perfil
+// de red actual (Privada/Publica/Dominio). Solo lee.
+bool firewallAllowsInbound(const fs::path& program);
+// Crea la regla (pide permiso de administrador con el aviso de Windows). true si quedo creada.
+bool addFirewallRule(const fs::path& program, int port);
+
 // Modo ayudante: este mismo exe con --enviar / --preparar teclea en la consola del servidor.
 bool isHelperInvocation(int argc, wchar_t** argv);
 int helperMain(int argc, wchar_t** argv);

@@ -428,7 +428,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (argv && isHelperInvocation(argc, argv)) return helperMain(argc, argv);
     if (argv && argc >= 4 && std::wstring(argv[1]) == L"--selftest") return runSelfTests(argv[2], argv[3]);
     g_pendingFile = argv ? tmpackFromArgs(argc, argv) : std::nullopt;
-    if (forwardToRunningInstance(g_pendingFile)) return 0;
+    // --sin-instancia-unica: para pruebas, abre otra copia aunque la app ya este abierta.
+    bool separate = false;
+    for (int i = 1; argv && i < argc; i++) separate |= std::wstring(argv[i]) == L"--sin-instancia-unica";
+    if (!separate && forwardToRunningInstance(g_pendingFile)) return 0;
 
     init_apartment(apartment_type::single_threaded);
     Application::Start([](auto&&) { make<App>(); });

@@ -58,6 +58,7 @@ struct ServerPage {
     std::deque<ConsoleLine> consoleHistory;  // para volver a mostrarla al reconstruir la pagina
     std::set<std::wstring> players;          // conectados segun la consola
     InfoBar eventBar{nullptr};
+    InfoBar fwBar{nullptr};  // aviso del firewall (modo IP directa)
     TextBlock playersText{nullptr};
     Dispatching::DispatcherQueueTimer eventTimer{nullptr};
 
@@ -253,9 +254,13 @@ struct ServerPage {
         eventBar = InfoBar();
         eventBar.IsClosable(true);
         eventBar.IsOpen(false);
+        fwBar = InfoBar();
+        fwBar.IsClosable(true);
+        fwBar.IsOpen(false);
         StackPanel bars;
         bars.Spacing(8);
         bars.Children().Append(status);
+        bars.Children().Append(fwBar);
         bars.Children().Append(eventBar);
         g.Children().Append(bars);
 
@@ -545,6 +550,7 @@ struct ServerPage {
         };
         server.onExited = [this] { ui([this] { serverExited(); }); };
 
+        if (cfg.connection == L"ip") checkFirewall();
         if (!server.start(cfg, opts)) {
             setState(State::Stopped);
             return;
@@ -865,6 +871,37 @@ struct ServerPage {
         cfg.lastWorld = file.stem().wstring();
         updateConfig([w = cfg.lastWorld](Config& c) { c.lastWorld = w; });
         startWith(opts);
+    }
+
+    // Modo IP directa: avisar si el Firewall de Windows no deja entrar al servidor desde fuera.
+    void checkFirewall() {
+        fs::path dotnet = fs::path(cfg.tmlPath) / L"dotnet" / L"dotnet.exe";
+        int port = cfg.port;
+        background([this, dotnet, port] {
+            if (firewallAllowsInbound(dotnet)) return;
+            ui([this, dotnet, port] {
+                if (!fwBar) return;
+                fwBar.Severity(InfoBarSeverity::Warning);
+                fwBar.Title(tr("fw.title"));
+                fwBar.Message(tr("fw.msg"));
+                Button allow;
+                allow.Content(box_value(tr("fw.allow")));
+                allow.Click([this, dotnet, port](IInspectable const&, RoutedEventArgs const&) {
+                    fwBar.Message(tr("fw.asking"));
+                    background([this, dotnet, port] {
+                        bool ok = addFirewallRule(dotnet, port);
+                        ui([this, ok] {
+                            fwBar.ActionButton(nullptr);
+                            fwBar.Severity(ok ? InfoBarSeverity::Success : InfoBarSeverity::Error);
+                            fwBar.Title(ok ? tr("fw.ok") : tr("fw.fail"));
+                            fwBar.Message(ok ? tr("fw.okmsg") : tr("fw.failmsg"));
+                        });
+                    });
+                });
+                fwBar.ActionButton(allow);
+                fwBar.IsOpen(true);
+            });
+        });
     }
 
     bool serverRunning() const { return server.running(); }

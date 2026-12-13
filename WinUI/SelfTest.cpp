@@ -1158,3 +1158,9 @@ TEST(fix_xnb_malformed_frames) {
     std::ofstream(f, std::ios::binary).write((const char*)d.data(), d.size());
     CHECK(!loadXnbTexture(f).has_value(), L"acepto un XNB malformado");
 }
+
+TEST(firewall_check_readonly) {
+    fs::path dotnet = fs::path(loadConfig().tmlPath) / L"dotnet" / L"dotnet.exe";
+    CHECK(firewallAllowsInbound(dotnet), L"el servidor de tModLoader deberia estar permitido (regla creada por el usuario)");
+    CHECK(!firewallAllowsInbound(L"C:\\no\\existe\\programa.exe"), L"un programa sin reglas no esta permitido");
+}

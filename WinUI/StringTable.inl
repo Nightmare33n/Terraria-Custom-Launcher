@@ -299,4 +299,12 @@ static const StringDef kStrings[] = {
     {"lg.ininstance", L" en la instancia.", L" in the instance.", L" (インスタンス内)。"},
     {"common.unexpected", L"error inesperado", L"unexpected error", L"予期しないエラー"},
     {"lg.modsdots", L" mods...", L" mods...", L" 個のMod..."},
+    {"fw.title", L"El firewall de Windows bloquea a tus amigos", L"Windows Firewall is blocking your friends", L"Windowsファイアウォールがフレンドをブロックしています"},
+    {"fw.msg", L"En modo IP directa, nadie de fuera de tu red podrá entrar hasta permitir el servidor en el firewall.", L"In direct IP mode, nobody outside your network can join until the server is allowed in the firewall.", L"直接IPモードでは、ファイアウォールでサーバーを許可するまでネットワーク外から参加できません。"},
+    {"fw.allow", L"Permitir en el firewall", L"Allow in firewall", L"ファイアウォールで許可"},
+    {"fw.asking", L"Acepta el aviso de Windows para crear la regla...", L"Accept the Windows prompt to create the rule...", L"ルールを作成するにはWindowsの確認を許可してください..."},
+    {"fw.ok", L"Servidor permitido en el firewall", L"Server allowed in the firewall", L"ファイアウォールでサーバーを許可しました"},
+    {"fw.okmsg", L"Tus amigos ya pueden entrar por tu IP pública (si el puerto está abierto en el router).", L"Your friends can now join through your public IP (if the port is forwarded on the router).", L"グローバルIPから参加できます (ルーターでポートを開放している場合)。"},
+    {"fw.fail", L"No se creó la regla", L"The rule was not created", L"ルールを作成できませんでした"},
+    {"fw.failmsg", L"Se rechazó el permiso de administrador. Puedes intentarlo de nuevo al iniciar el servidor.", L"Administrator permission was denied. You can try again when starting the server.", L"管理者権限が拒否されました。サーバー起動時にもう一度お試しください。"},
 };
