@@ -7,8 +7,12 @@
 #include <optional>
 
 #include <set>
+#include <tuple>
 
 #include "ConsoleMirror.h"
+#include "GameArt.h"
+#include "GameFiles.h"
+#include "Strings.h"
 #include "Core.h"
 #include "Instances.h"
 #include "UiHelpers.h"
@@ -418,27 +422,73 @@ struct ServerPage {
         }
     }
 
+    static std::wstring worldTags(const WorldInfo& w) {
+        const char* size = w.width >= 8400 ? "world.size.large" : w.width >= 6400 ? "world.size.medium" : "world.size.small";
+        std::wstring t = tr(size) + L" · " + tr(("world.mode." + std::to_string(w.gameMode)).c_str()) + L" · " +
+                         tr(w.crimson ? "world.crimson" : "world.corruption");
+        if (w.hardMode) t += L" · " + tr("world.hardmode");
+        return t;
+    }
+
     void refreshWorlds() {
         worlds = listWorldsIn(profileWorldsDir());
         worldList.Items().Clear();
         int select = worlds.empty() ? -1 : 0;
+        std::vector<std::tuple<fs::path, Border, TextBlock, TextBlock>> pending;
         for (size_t i = 0; i < worlds.size(); i++) {
-            StackPanel item;
+            Grid item;
             item.Padding(ThicknessHelper::FromLengths(0, 6, 0, 6));
+            item.ColumnSpacing(12);
+            ColumnDefinition c0;
+            c0.Width(GridLengthHelper::FromPixels(52));
+            ColumnDefinition c1;
+            c1.Width(GridLengthHelper::FromValueAndType(1, GridUnitType::Star));
+            item.ColumnDefinitions().Append(c0);
+            item.ColumnDefinitions().Append(c1);
+            Border iconHolder;  // el icono se pone cuando termina de cargarse
+            iconHolder.Width(52);
+            iconHolder.Height(52);
+            item.Children().Append(iconHolder);
+            StackPanel texts;
+            texts.VerticalAlignment(VerticalAlignment::Center);
             TextBlock name;
             name.Text(worlds[i].stem().wstring());
             name.FontWeight(winrt::Microsoft::UI::Text::FontWeights::SemiBold());
+            TextBlock tags;
+            tags.FontSize(12);
+            tags.Opacity(0.85);
             TextBlock date;
-            date.Text(L"Modificado: " + fileDate(worlds[i]));
+            date.Text(trf("world.modified", {fileDate(worlds[i])}));
             date.FontSize(12);
-            date.Opacity(0.7);
-            item.Children().Append(name);
-            item.Children().Append(date);
+            date.Opacity(0.6);
+            texts.Children().Append(name);
+            texts.Children().Append(tags);
+            texts.Children().Append(date);
+            Grid::SetColumn(texts, 1);
+            item.Children().Append(texts);
             worldList.Items().Append(item);
             if (worlds[i].stem().wstring() == cfg.lastWorld) select = (int)i;
+            pending.emplace_back(worlds[i], iconHolder, name, tags);
         }
         worldList.SelectedIndex(select);
         if (worlds.empty()) log(L"No hay mundos en este perfil. Usa Mundo nuevo para crear uno.");
+
+        // Datos e iconos en segundo plano (lee la cabecera de cada .wld y las texturas del juego).
+        runInBackground(
+            [this, pending] {
+                for (auto& [file, holder, name, tags] : pending) {
+                    auto info = readWorldInfo(file);
+                    if (!info) continue;
+                    auto png = cachedPng(L"world-" + worldIconName(*info), renderWorldIcon(*info, 2));
+                    WorldInfo w = *info;
+                    ui([holder, name, tags, w, png] {
+                        name.Text(w.name);
+                        tags.Text(worldTags(w));
+                        if (png) holder.Child(pngImage(*png, 44));
+                    });
+                }
+            },
+            nullptr);
     }
 
     fs::path selectedWorld() {

@@ -1,6 +1,7 @@
 #pragma once
 // Ayudas para construir la interfaz WinUI desde codigo (incluir despues de pch.h).
 
+#include <filesystem>
 #include <functional>
 #include <thread>
 #include <string>
@@ -13,6 +14,7 @@ namespace Media = winrt::Microsoft::UI::Xaml::Media;
 namespace Windowing = winrt::Microsoft::UI::Windowing;
 namespace Dispatching = winrt::Microsoft::UI::Dispatching;
 using winrt::Windows::Foundation::IInspectable;
+namespace fs = std::filesystem;
 
 // ---------------------------------------------------------------- ayudas de interfaz
 
@@ -135,6 +137,20 @@ inline void runInBackground(std::function<void()> fn, std::function<void(const s
             if (onError) onError(L"error inesperado");
         }
     }).detach();
+}
+
+// Imagen desde un PNG del disco, sin suavizar (pixel art ya escalado).
+inline Image pngImage(const fs::path& file, double size = 0) {
+    Image img;
+    img.Stretch(Media::Stretch::Uniform);
+    if (size > 0) {
+        img.Width(size);
+        img.Height(size);
+    }
+    Media::Imaging::BitmapImage bmp;
+    bmp.UriSource(winrt::Windows::Foundation::Uri(L"file:///" + file.generic_wstring()));
+    img.Source(bmp);
+    return img;
 }
 
 // Enter en la caja = accion.

@@ -32,4 +32,22 @@ static const StringDef kStrings[] = {
     {"settings.theme.oled", L"OLED (negro puro)", L"OLED (pure black)", L"OLED（純黒）"},
     {"settings.language", L"Idioma", L"Language", L"言語"},
     {"settings.language.system", L"Idioma de Windows", L"Windows language", L"Windowsの言語"},
+
+    // Mundos y personajes
+    {"world.size.small", L"Pequeño", L"Small", L"小"},
+    {"world.size.medium", L"Mediano", L"Medium", L"中"},
+    {"world.size.large", L"Grande", L"Large", L"大"},
+    {"world.mode.0", L"Clásico", L"Classic", L"クラシック"},
+    {"world.mode.1", L"Experto", L"Expert", L"エキスパート"},
+    {"world.mode.2", L"Maestro", L"Master", L"マスター"},
+    {"world.mode.3", L"Viaje", L"Journey", L"ジャーニー"},
+    {"world.hardmode", L"Hardmode", L"Hardmode", L"ハードモード"},
+    {"world.corruption", L"Corrupción", L"Corruption", L"不浄"},
+    {"world.crimson", L"Carmesí", L"Crimson", L"クリムゾン"},
+    {"world.modified", L"Modificado: {0}", L"Modified: {0}", L"更新: {0}"},
+    {"player.diff.0", L"Softcore", L"Softcore", L"ソフトコア"},
+    {"player.diff.1", L"Mediumcore", L"Mediumcore", L"ミディアムコア"},
+    {"player.diff.2", L"Hardcore", L"Hardcore", L"ハードコア"},
+    {"player.diff.3", L"Viaje", L"Journey", L"ジャーニー"},
+    {"player.hours", L"{0} h jugadas", L"{0} h played", L"{0} 時間プレイ"},
 };

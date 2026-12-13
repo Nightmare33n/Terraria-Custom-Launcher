@@ -6,10 +6,14 @@
 #include <algorithm>
 #include <functional>
 #include <thread>
+#include <tuple>
 
 #include "Core.h"
 #include "Instances.h"
+#include "GameArt.h"
+#include "GameFiles.h"
 #include "Launch.h"
+#include "Strings.h"
 #include "SteamCmd.h"
 #include "UiHelpers.h"
 
@@ -439,8 +443,56 @@ struct ModpacksPage {
         }
         ListView lv;
         lv.SelectionMode(ListViewSelectionMode::Multiple);
-        lv.MaxHeight(320);
-        for (auto& p : players) lv.Items().Append(box_value(p.stem().wstring()));
+        lv.MaxHeight(420);
+        std::vector<std::tuple<fs::path, Border, TextBlock, TextBlock>> pending;
+        for (auto& p : players) {
+            Grid item;
+            item.ColumnSpacing(12);
+            item.Padding(ThicknessHelper::FromLengths(0, 4, 0, 4));
+            ColumnDefinition c0;
+            c0.Width(GridLengthHelper::FromPixels(60));
+            ColumnDefinition c1;
+            c1.Width(GridLengthHelper::FromValueAndType(1, GridUnitType::Star));
+            item.ColumnDefinitions().Append(c0);
+            item.ColumnDefinitions().Append(c1);
+            Border portrait;  // se llena al cargar
+            portrait.Width(60);
+            portrait.Height(81);
+            item.Children().Append(portrait);
+            StackPanel texts;
+            texts.VerticalAlignment(VerticalAlignment::Center);
+            TextBlock name;
+            name.Text(p.stem().wstring());
+            name.FontWeight(winrt::Microsoft::UI::Text::FontWeights::SemiBold());
+            TextBlock detail;
+            detail.FontSize(12);
+            detail.Opacity(0.8);
+            texts.Children().Append(name);
+            texts.Children().Append(detail);
+            Grid::SetColumn(texts, 1);
+            item.Children().Append(texts);
+            lv.Items().Append(item);
+            pending.emplace_back(p, portrait, name, detail);
+        }
+        runInBackground(
+            [this, pending] {
+                for (auto& [file, portrait, name, detail] : pending) {
+                    auto info = readPlayerInfo(file);
+                    if (!info) continue;
+                    // clave de cache: archivo + fecha (si cambia el personaje, se vuelve a dibujar)
+                    std::error_code ec;
+                    auto stamp = fs::last_write_time(file, ec).time_since_epoch().count();
+                    auto png = cachedPng(L"player-" + file.stem().wstring() + L"-" + std::to_wstring(stamp), renderPlayerPortrait(*info, 2));
+                    PlayerInfo pi = *info;
+                    ui([portrait, name, detail, pi, png] {
+                        name.Text(pi.name);
+                        detail.Text(tr(("player.diff." + std::to_string(pi.difficulty)).c_str()) + L" · " +
+                                    trf("player.hours", {std::to_wstring(pi.playTimeTicks / 36000000000LL)}));
+                        if (png) portrait.Child(pngImage(*png));
+                    });
+                }
+            },
+            nullptr);
         ContentDialog d;
         d.XamlRoot(root.XamlRoot());
         d.Title(box_value(L"Copiar personajes a " + inst.name));
@@ -450,11 +502,9 @@ struct ModpacksPage {
         d.DefaultButton(ContentDialogButton::Primary);
         if (co_await showDialog(d) != ContentDialogResult::Primary) co_return;
         int copied = 0;
-        for (auto const& item : lv.SelectedItems()) {
-            std::wstring n = std::wstring(unbox_value<hstring>(item));
-            for (auto& p : players)
-                if (p.stem().wstring() == n && copyPlayerToInstance(p, inst)) copied++;
-        }
+        for (auto const& range : lv.SelectedRanges())
+            for (int i = range.FirstIndex(); i <= range.LastIndex(); i++)
+                if (i >= 0 && i < (int)players.size() && copyPlayerToInstance(players[i], inst)) copied++;
         showStatus(InfoBarSeverity::Success, L"Personajes copiados", std::to_wstring(copied) + L" copiado(s) a " + inst.name + L". El original no se toca.");
     }
 

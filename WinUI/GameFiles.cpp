@@ -10,9 +10,18 @@
 
 namespace {
 
-std::vector<uint8_t> readAll(const fs::path& p) {
+std::vector<uint8_t> readAll(const fs::path& p, size_t maxBytes = SIZE_MAX) {
     std::ifstream f(p, std::ios::binary);
-    return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    std::vector<uint8_t> d;
+    char buf[65536];
+    while (d.size() < maxBytes) {
+        f.read(buf, sizeof(buf));
+        std::streamsize got = f.gcount();
+        if (got <= 0) break;
+        d.insert(d.end(), buf, buf + got);
+    }
+    if (d.size() > maxBytes) d.resize(maxBytes);
+    return d;
 }
 
 // Lector estilo .NET BinaryReader (little-endian, cadenas con largo 7-bit + UTF-8).
@@ -112,7 +121,7 @@ std::optional<std::vector<uint8_t>> decryptPlayer(const std::vector<uint8_t>& en
 }  // namespace
 
 std::optional<WorldInfo> readWorldInfo(const fs::path& wld) {
-    auto data = readAll(wld);
+    auto data = readAll(wld, 1u << 20);  // la cabecera esta al principio: no hace falta leer los ~12 MB
     if (data.size() < 64) return std::nullopt;
     Reader r(data);
     int32_t ver = r.i32();
