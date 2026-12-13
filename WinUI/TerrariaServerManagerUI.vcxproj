@@ -177,6 +177,18 @@
 
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 
+  <!-- Runtime de Visual C++ junto al exe: la app abre en PCs sin el "Visual C++ Redistributable". -->
+  <Target Name="CopyVcRuntime" AfterTargets="Build">
+    <PropertyGroup>
+      <VcCrtDir>$(VCToolsRedistInstallDir)x64\Microsoft.VC145.CRT\</VcCrtDir>
+    </PropertyGroup>
+    <ItemGroup>
+      <VcCrtFiles Include="$(VcCrtDir)msvcp140.dll;$(VcCrtDir)vcruntime140.dll;$(VcCrtDir)vcruntime140_1.dll" />
+    </ItemGroup>
+    <Error Condition="!Exists('$(VcCrtDir)vcruntime140_1.dll')" Text="No encontre el runtime de Visual C++ en $(VcCrtDir)" />
+    <Copy SourceFiles="@(VcCrtFiles)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+
   <ImportGroup Label="ExtensionTargets">
     <Import Project="$(PkgBase)\build\native\Microsoft.WindowsAppSDK.Base.targets" />
     <Import Project="$(PkgIE)\build\native\Microsoft.WindowsAppSDK.InteractiveExperiences.targets" />
