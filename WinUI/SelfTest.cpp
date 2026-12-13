@@ -15,6 +15,7 @@
 #include "FileAssoc.h"
 #include "Strings.h"
 #include "ConsoleMirror.h"
+#include "Updater.h"
 #include <algorithm>
 #include <iterator>
 
@@ -914,4 +915,90 @@ TEST(console_mirror_live) {
     if (server.running()) server.kill();
     server.cleanup();
     deleteInstance(r->instance);
+}
+
+// ---------------------------------------------------------------- Launcher v1 / Task 4: actualizaciones
+
+TEST(update_parse_and_compare) {
+    std::wstring json = LR"({"tag_name":"v1.2.0","name":"1.2.0","body":"- Consola nueva\n- Temas",
+        "assets":[{"name":"TerrariaCustomLauncher-v1.2.0-win-x64.zip","browser_download_url":"https://example.com/a.zip"},
+                  {"name":"TerrariaCustomLauncher-v1.2.0-win-x64.zip.sha256","browser_download_url":"https://example.com/a.zip.sha256"}]})";
+    auto r = parseLatestRelease(json);
+    CHECK(r.has_value(), L"no se leyo el release");
+    if (r) {
+        CHECK(r->version == L"1.2.0", r->version);
+        CHECK(r->zipUrl == L"https://example.com/a.zip", r->zipUrl);
+        CHECK(r->shaUrl == L"https://example.com/a.zip.sha256", r->shaUrl);
+        CHECK(r->notes.find(L"Consola nueva") != std::wstring::npos, r->notes);
+    }
+    CHECK(!parseLatestRelease(LR"({"tag_name":"v1.2.0","assets":[]})").has_value(), L"sin assets no sirve");
+    CHECK(!parseLatestRelease(L"basura").has_value(), L"basura");
+    CHECK(isNewer(L"1.2.0", L"1.1.9"), L"1.2.0 > 1.1.9");
+    CHECK(isNewer(L"1.0.10", L"1.0.9"), L"1.0.10 > 1.0.9");
+    CHECK(!isNewer(L"1.0.0", L"1.0.0"), L"igual");
+    CHECK(!isNewer(L"0.9.9", L"1.0.0"), L"menor");
+    CHECK(isNewer(L"v1.1", L"1.0.5"), L"con v");
+}
+
+static fs::path makeFakeRelease(const fs::path& base, bool goodHash, ReleaseInfo& rel) {
+    fs::create_directories(base / L"build");
+    std::ofstream(base / L"build" / L"a.txt", std::ios::binary) << "version 2";
+    std::ofstream(base / L"build" / L"nuevo.txt", std::ios::binary) << "nuevo";
+    fs::path zip = base / L"rel.zip";
+    zipDirectory(base / L"build", zip);
+    std::string sha = goodHash ? winrt::to_string(sha256File(zip)) : std::string(64, '0');
+    std::ofstream(base / L"rel.zip.sha256", std::ios::binary) << sha << "  rel.zip\n";
+    rel.version = L"9.9.9";
+    rel.zipUrl = L"file:///" + zip.generic_wstring();
+    rel.shaUrl = L"file:///" + (base / L"rel.zip.sha256").generic_wstring();
+    return zip;
+}
+
+TEST(update_stage_and_bad_hash) {
+    fs::path base = selfTestTempDir(L"update-stage");
+    ReleaseInfo rel;
+    makeFakeRelease(base / L"ok", true, rel);
+    fs::path staging;
+    std::wstring err;
+    CHECK(downloadAndStage(rel, staging, nullptr, &err), L"downloadAndStage: " + err);
+    CHECK(slurp(staging / L"a.txt") == "version 2", L"staging sin el archivo nuevo");
+
+    ReleaseInfo bad;
+    makeFakeRelease(base / L"bad", false, bad);
+    fs::path staging2;
+    CHECK(!downloadAndStage(bad, staging2, nullptr, &err), L"acepto un hash incorrecto");
+    CHECK(staging2.empty() || !fs::exists(staging2 / L"a.txt"), L"dejo archivos con hash incorrecto");
+}
+
+TEST(update_apply_script_temp) {
+    // Todo en carpetas temporales: "app" falsa con su exe, staging con la version nueva.
+    fs::path base = selfTestTempDir(L"update-apply");
+    fs::path app = base / L"App";
+    fs::create_directories(app);
+    std::ofstream(app / L"TerrariaCustomLauncher.exe", std::ios::binary) << "exe viejo";
+    std::ofstream(app / L"a.txt", std::ios::binary) << "version 1";
+    std::ofstream(app / L"servidor-personal.txt", std::ios::binary) << "no tocar";
+    fs::path staging = base / L"staging";
+    fs::create_directories(staging);
+    std::ofstream(staging / L"a.txt", std::ios::binary) << "version 2";
+    std::ofstream(staging / L"TerrariaCustomLauncher.exe", std::ios::binary) << "exe nuevo";
+    CHECK(looksLikeAppDir(app), L"la carpeta falsa tiene el exe");
+    CHECK(!looksLikeAppDir(base), L"una carpeta sin el exe no es la app");
+    CHECK(!looksLikeAppDir(mainModsDir()), L"la carpeta Mods no es la app");
+    // pid de un proceso que ya termino
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    wchar_t cmd[] = L"cmd.exe /c exit";
+    CreateProcessW(nullptr, cmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+    WaitForSingleObject(pi.hProcess, 10000);
+    fs::path script = writeApplyScript(staging, app, pi.dwProcessId, L"");
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    CHECK(fs::exists(script), L"no se escribio el script");
+    CHECK(launchApplyScript(script), L"no se lanzo el script");
+    for (int i = 0; i < 60 && slurp(app / L"a.txt") != "version 2"; i++) Sleep(500);
+    CHECK(slurp(app / L"a.txt") == "version 2", L"no se aplico la actualizacion");
+    CHECK(slurp(app / L"TerrariaCustomLauncher.exe") == "exe nuevo", L"no se reemplazo el exe");
+    CHECK(slurp(app / L"servidor-personal.txt") == "no tocar", L"borro o cambio un archivo que no venia en la actualizacion");
 }

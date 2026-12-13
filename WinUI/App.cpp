@@ -13,6 +13,7 @@
 #include "ServerPage.h"
 #include "SettingsPage.h"
 #include "Strings.h"
+#include "Updater.h"
 #include "UiHelpers.h"
 
 // ---------------------------------------------------------------- ventana principal
@@ -64,6 +65,134 @@ struct MainWindow {
 
     SettingsPage settingsPage;
     UIElement settingsRoot{nullptr};
+    InfoBar updateBar{nullptr};              // aviso de version nueva (arriba de todo)
+    std::optional<ReleaseInfo> pendingRelease;
+    bool updating = false;
+    TextBlock updateStatus{nullptr};         // texto en Ajustes
+
+    void ui(std::function<void()> fn) {
+        Dispatching::DispatcherQueue::GetForCurrentThread().TryEnqueue([fn] { fn(); });
+    }
+
+    // Consulta GitHub en segundo plano. manual: desde el boton de Ajustes (avisa tambien si no hay nada).
+    void checkForUpdates(bool manual) {
+        auto q = Dispatching::DispatcherQueue::GetForCurrentThread();
+        if (manual && updateStatus) updateStatus.Text(L"Buscando...");
+        runInBackground(
+            [this, manual, q] {
+                std::wstring err;
+                auto rel = fetchLatestRelease(&err);
+                q.TryEnqueue([this, manual, rel, err] {
+                    if (rel && isNewer(rel->version, kAppVersion)) {
+                        pendingRelease = rel;
+                        showUpdateBar();
+                        if (updateStatus) updateStatus.Text(L"Hay una version nueva: " + rel->version);
+                    } else if (manual && updateStatus) {
+                        updateStatus.Text(rel ? L"Tienes la ultima version (" + std::wstring(kAppVersion) + L")." : err);
+                    }
+                });
+            },
+            nullptr);
+    }
+
+    void showUpdateBar() {
+        if (!updateBar || !pendingRelease) return;
+        updateBar.Severity(InfoBarSeverity::Informational);
+        updateBar.Title(L"Version " + pendingRelease->version + L" disponible");
+        std::wstring notes = pendingRelease->notes;
+        if (notes.size() > 300) notes = notes.substr(0, 300) + L"...";
+        updateBar.Message(notes);
+        Button go;
+        go.Content(box_value(L"Actualizar"));
+        go.Click([this](IInspectable const&, RoutedEventArgs const&) { startUpdate(); });
+        updateBar.ActionButton(go);
+        updateBar.IsOpen(true);
+    }
+
+    void startUpdate() {
+        if (!pendingRelease || updating) return;
+        if (serverPage.active() || modpacksPage.busy) {
+            updateBar.Severity(InfoBarSeverity::Warning);
+            updateBar.Message(L"Para el servidor y espera a que terminen los trabajos de Modpacks antes de actualizar.");
+            return;
+        }
+        updating = true;
+        updateBar.ActionButton(nullptr);
+        updateBar.Message(L"Descargando...");
+        ReleaseInfo rel = *pendingRelease;
+        auto q = Dispatching::DispatcherQueue::GetForCurrentThread();
+        runInBackground(
+            [this, rel, q] {
+                fs::path staging;
+                std::wstring err;
+                bool ok = downloadAndStage(rel, staging, [this, q](double, const std::wstring& d) {
+                    q.TryEnqueue([this, d] { updateBar.Message(d); });
+                }, &err);
+                q.TryEnqueue([this, ok, staging, err] { finishUpdate(ok, staging, err); });
+            },
+            [this, q](const std::wstring& e) {
+                q.TryEnqueue([this, e] {
+                    updating = false;
+                    updateBar.Severity(InfoBarSeverity::Error);
+                    updateBar.Message(e);
+                });
+            });
+    }
+
+    void finishUpdate(bool ok, const fs::path& staging, const std::wstring& err) {
+        if (!ok) {
+            updating = false;
+            updateBar.Severity(InfoBarSeverity::Error);
+            updateBar.Message(err);
+            return;
+        }
+        wchar_t exe[MAX_PATH];
+        GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        fs::path appDir = fs::path(exe).parent_path();
+        if (!looksLikeAppDir(appDir)) {
+            updating = false;
+            updateBar.Severity(InfoBarSeverity::Error);
+            updateBar.Message(L"No encontre la carpeta de la app; no se actualizo.");
+            return;
+        }
+        // El exe nuevo se llama TerrariaCustomLauncher.exe; se abre ese al terminar.
+        fs::path relaunch = appDir / L"TerrariaCustomLauncher.exe";
+        auto script = writeApplyScript(staging, appDir, GetCurrentProcessId(), relaunch);
+        if (!launchApplyScript(script)) {
+            updating = false;
+            updateBar.Severity(InfoBarSeverity::Error);
+            updateBar.Message(L"No se pudo iniciar el actualizador.");
+            return;
+        }
+        allowClose = true;
+        window.Close();  // el actualizador espera a que la app se cierre, copia y la vuelve a abrir
+    }
+
+    UIElement buildUpdatesSection() {
+        StackPanel p;
+        p.Spacing(12);
+        p.Children().Append(heading(L"Actualizaciones"));
+        TextBlock ver;
+        ver.Text(L"Version instalada: " + std::wstring(kAppVersion));
+        p.Children().Append(ver);
+        updateStatus = TextBlock();
+        updateStatus.Opacity(0.8);
+        updateStatus.TextWrapping(TextWrapping::Wrap);
+        if (pendingRelease) updateStatus.Text(L"Hay una version nueva: " + pendingRelease->version);
+        p.Children().Append(updateStatus);
+        auto check = makeButton(L"\uE895", L"Buscar actualizaciones", [this] { checkForUpdates(true); });
+        p.Children().Append(check);
+        ToggleSwitch auto_;
+        auto_.Header(box_value(L"Buscar actualizaciones al abrir"));
+        auto_.IsOn(loadConfig().checkUpdates);
+        auto_.Toggled([auto_](IInspectable const&, RoutedEventArgs const&) {
+            Config c = loadConfig();
+            c.checkUpdates = auto_.IsOn();
+            saveConfig(c);
+        });
+        p.Children().Append(auto_);
+        return card(p);
+    }
 
     void create() {
         window = Window();
@@ -93,6 +222,7 @@ struct MainWindow {
         };
         modpacksPage.onInstancesChanged = [this] { serverPage.refreshProfiles(); };
         modpacksPage.isHosting = [this](const fs::path& dir) { return serverPage.hosting(dir); };
+        settingsPage.buildUpdates = [this] { return buildUpdatesSection(); };
         settingsPage.onAppearanceChanged = [this] {
             // Reconstruir con el idioma/tema nuevo, quedandose en Ajustes; el servidor sigue igual.
             auto q = Dispatching::DispatcherQueue::GetForCurrentThread();
@@ -108,6 +238,7 @@ struct MainWindow {
 
         registerTmpackAssociation();
         if (g_pendingFile) openTmpack(*g_pendingFile);
+        if (loadConfig().checkUpdates) checkForUpdates(false);
     }
 
     // Arma toda la interfaz con el idioma y el tema de la configuracion. selected: 0 servidor, 1 modpacks, 2 ajustes.
@@ -172,12 +303,22 @@ struct MainWindow {
         Grid outer;
         RowDefinition tRow;
         tRow.Height(GridLengthHelper::Auto());
+        RowDefinition uRow;
+        uRow.Height(GridLengthHelper::Auto());
         RowDefinition cRow;
         cRow.Height(GridLengthHelper::FromValueAndType(1, GridUnitType::Star));
         outer.RowDefinitions().Append(tRow);
+        outer.RowDefinitions().Append(uRow);
         outer.RowDefinitions().Append(cRow);
         outer.Children().Append(titleBar);
-        Grid::SetRow(nav, 1);
+        updateBar = InfoBar();
+        updateBar.IsClosable(true);
+        updateBar.IsOpen(false);
+        updateBar.Margin(ThicknessHelper::FromLengths(16, 0, 16, 8));
+        Grid::SetRow(updateBar, 1);
+        outer.Children().Append(updateBar);
+        if (pendingRelease && !updating) showUpdateBar();
+        Grid::SetRow(nav, 2);
         outer.Children().Append(nav);
 
         applyTheme(cfg.theme, outer);

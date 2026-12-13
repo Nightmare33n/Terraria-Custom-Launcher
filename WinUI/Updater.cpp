@@ -1,0 +1,184 @@
+#include "corepch.h"
+#include "Updater.h"
+
+#include <urlmon.h>
+#include <winhttp.h>
+
+#include <fstream>
+#include <iterator>
+
+#include "ModResolver.h"  // compareVersions
+#include "Tmod.h"         // sha256File
+#include "Zip.h"
+
+using namespace winrt::Windows::Data::Json;
+
+static std::wstring stripV(std::wstring v) {
+    if (!v.empty() && (v[0] == L'v' || v[0] == L'V')) v.erase(0, 1);
+    return v;
+}
+
+static bool endsWith(const std::wstring& s, const std::wstring& tail) {
+    return s.size() >= tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0;
+}
+
+std::optional<ReleaseInfo> parseLatestRelease(const std::wstring& json) {
+    JsonObject o;
+    if (!JsonObject::TryParse(json, o)) return std::nullopt;
+    try {
+        ReleaseInfo r;
+        r.version = stripV(std::wstring(o.GetNamedString(L"tag_name", L"")));
+        r.notes = std::wstring(o.GetNamedString(L"body", L""));
+        if (r.version.empty() || !o.HasKey(L"assets")) return std::nullopt;
+        for (auto const& v : o.GetNamedArray(L"assets")) {
+            if (v.ValueType() != JsonValueType::Object) continue;
+            auto a = v.GetObject();
+            std::wstring name(a.GetNamedString(L"name", L""));
+            std::wstring url(a.GetNamedString(L"browser_download_url", L""));
+            if (endsWith(name, L".zip.sha256")) r.shaUrl = url;
+            else if (endsWith(name, L".zip")) r.zipUrl = url;
+        }
+        if (r.zipUrl.empty() || r.shaUrl.empty()) return std::nullopt;
+        return r;
+    } catch (...) {
+        return std::nullopt;
+    }
+}
+
+bool isNewer(const std::wstring& remote, const std::wstring& local) {
+    return compareVersions(stripV(remote), stripV(local)) > 0;
+}
+
+std::optional<ReleaseInfo> fetchLatestRelease(std::wstring* error) {
+    auto fail = [&](const std::wstring& e) -> std::optional<ReleaseInfo> {
+        if (error) *error = e;
+        return std::nullopt;
+    };
+    // User-Agent generico (GitHub exige uno); no se manda ningun dato del usuario.
+    HINTERNET session = WinHttpOpen(L"TerrariaCustomLauncher", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                                    WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!session) return fail(L"Sin conexion.");
+    WinHttpSetTimeouts(session, 5000, 5000, 10000, 10000);
+    std::string body;
+    DWORD status = 0;
+    HINTERNET conn = WinHttpConnect(session, L"api.github.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
+    HINTERNET req = conn ? WinHttpOpenRequest(conn, L"GET", (std::wstring(L"/repos/") + kRepo + L"/releases/latest").c_str(),
+                                              nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)
+                         : nullptr;
+    if (req && WinHttpSendRequest(req, L"Accept: application/vnd.github+json\r\n", (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+        WinHttpReceiveResponse(req, nullptr)) {
+        DWORD size = sizeof(status);
+        WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status,
+                            &size, WINHTTP_NO_HEADER_INDEX);
+        DWORD avail = 0;
+        while (WinHttpQueryDataAvailable(req, &avail) && avail > 0 && body.size() < (4u << 20)) {
+            std::string chunk(avail, '\0');
+            DWORD got = 0;
+            if (!WinHttpReadData(req, chunk.data(), avail, &got) || got == 0) break;
+            body.append(chunk.data(), got);
+        }
+    }
+    if (req) WinHttpCloseHandle(req);
+    if (conn) WinHttpCloseHandle(conn);
+    WinHttpCloseHandle(session);
+    if (status == 404) return fail(L"Todavia no hay versiones publicadas.");
+    if (status != 200) return fail(L"No se pudo consultar GitHub (sin conexion o servicio caido).");
+    auto r = parseLatestRelease(std::wstring(winrt::to_hstring(body)));
+    if (!r) return fail(L"La version publicada no trae el paquete de Windows.");
+    return r;
+}
+
+static fs::path updateTempRoot() {
+    wchar_t tmp[MAX_PATH];
+    GetTempPathW(MAX_PATH, tmp);
+    return fs::path(tmp) / L"TerrariaCustomLauncher";
+}
+
+bool downloadAndStage(const ReleaseInfo& rel, fs::path& stagingDir, Progress progress, std::wstring* error) {
+    auto report = [&](double f, const std::wstring& d) {
+        if (progress) progress(f, d);
+    };
+    std::error_code ec;
+    // Carpeta nueva y propia: es lo unico que se borra si algo falla.
+    fs::path base = updateTempRoot() / (L"update-" + std::to_wstring(GetTickCount64()));
+    fs::create_directories(base, ec);
+    auto fail = [&](const std::wstring& e) {
+        fs::remove_all(base, ec);
+        stagingDir.clear();
+        if (error) *error = e;
+        return false;
+    };
+    fs::path zip = base / L"paquete.zip", sha = base / L"paquete.zip.sha256";
+    report(0.05, L"Descargando " + rel.version + L"...");
+    if (FAILED(URLDownloadToFileW(nullptr, rel.zipUrl.c_str(), zip.c_str(), 0, nullptr))) return fail(L"No se pudo descargar la actualizacion.");
+    if (FAILED(URLDownloadToFileW(nullptr, rel.shaUrl.c_str(), sha.c_str(), 0, nullptr))) return fail(L"No se pudo descargar la firma (sha256).");
+    report(0.7, L"Verificando...");
+    std::ifstream f(sha, std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    f.close();
+    std::wstring expected;
+    for (char c : text) {
+        if (isxdigit((unsigned char)c)) expected.push_back((wchar_t)tolower((unsigned char)c));
+        else if (!expected.empty()) break;
+    }
+    if (expected.size() != 64 || sha256File(zip) != expected)
+        return fail(L"La descarga no coincide con su firma; no se aplico nada.");
+    report(0.85, L"Descomprimiendo...");
+    if (!unzipTo(zip, base / L"staging")) return fail(L"No se pudo descomprimir la actualizacion.");
+    stagingDir = base / L"staging";
+    report(1.0, L"Lista para instalar");
+    return true;
+}
+
+bool looksLikeAppDir(const fs::path& dir) {
+    std::error_code ec;
+    return !dir.empty() && (fs::exists(dir / L"TerrariaCustomLauncher.exe", ec) || fs::exists(dir / L"GestorServidorTerraria.exe", ec));
+}
+
+static std::wstring psQuote(const fs::path& p) {
+    std::wstring s = p.wstring(), out = L"'";
+    for (wchar_t c : s) out += c == L'\'' ? std::wstring(L"''") : std::wstring(1, c);
+    return out + L"'";
+}
+
+fs::path writeApplyScript(const fs::path& staging, const fs::path& appDir, unsigned long pid, const fs::path& relaunch) {
+    std::error_code ec;
+    fs::path dir = updateTempRoot();
+    fs::create_directories(dir, ec);
+    fs::path script = dir / (L"aplicar-" + std::to_wstring(GetTickCount64()) + L".ps1");
+    std::wstring body =
+        L"$staging = " + psQuote(staging) + L"\r\n"
+        L"$app = " + psQuote(appDir) + L"\r\n"
+        L"$relaunch = " + psQuote(relaunch) + L"\r\n"
+        L"try { Wait-Process -Id " + std::to_wstring(pid) + L" -Timeout 120 -ErrorAction SilentlyContinue } catch {}\r\n"
+        // Solo escribe en la carpeta de la app (debe contener su exe).
+        L"if (-not (Test-Path -LiteralPath (Join-Path $app 'TerrariaCustomLauncher.exe')) -and "
+        L"-not (Test-Path -LiteralPath (Join-Path $app 'GestorServidorTerraria.exe'))) { exit 2 }\r\n"
+        L"for ($i = 0; $i -lt 40; $i++) {\r\n"
+        L"  try { Copy-Item -Path (Join-Path $staging '*') -Destination $app -Recurse -Force -ErrorAction Stop; break }\r\n"
+        L"  catch { Start-Sleep -Milliseconds 500 }\r\n"
+        L"}\r\n"
+        L"if ($relaunch -ne '') { Start-Process -FilePath $relaunch }\r\n";
+    std::string u = "\xEF\xBB\xBF" + winrt::to_string(body);  // con BOM: PowerShell 5 lee bien rutas con acentos
+    std::ofstream out(script, std::ios::binary | std::ios::trunc);
+    out.write(u.data(), (std::streamsize)u.size());
+    return script;
+}
+
+bool launchApplyScript(const fs::path& script) {
+    wchar_t sys[MAX_PATH];
+    GetSystemDirectoryW(sys, MAX_PATH);
+    std::wstring cmd = L"\"" + (fs::path(sys) / L"WindowsPowerShell" / L"v1.0" / L"powershell.exe").wstring() +
+                       L"\" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + script.wstring() + L"\"";
+    std::vector<wchar_t> buf(cmd.begin(), cmd.end());
+    buf.push_back(L'\0');
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB, nullptr, nullptr, &si, &pi) &&
+        !CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
+        return false;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
