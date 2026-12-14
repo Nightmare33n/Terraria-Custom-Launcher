@@ -1349,3 +1349,227 @@ TEST(fix_enabled_restore_once) {
     CHECK(!restoreEnabledIfChanged(f, snap), L"no debe tocar cambios del usuario");
     CHECK(readFile(f) == "[\"A\",\"B\",\"C\"]", L"borro el cambio del usuario");
 }
+
+// ---- feat/instancias
+// Todo en carpetas temporales: las uniones solo apuntan a otras carpetas temporales de la prueba.
+
+static Instance instFake(const fs::path& root, const std::wstring& name) {
+    Instance inst;
+    inst.name = name;
+    inst.dir = root / name;
+    for (auto sub : {L"Mods", L"ModConfigs", L"Worlds", L"Players"}) fs::create_directories(inst.dir / sub);
+    writeFile(inst.dir / L"Mods" / L"A.tmod", "tmod-a");
+    writeFile(inst.dir / L"Mods" / L"enabled.json", "[\"A\"]");
+    writeFile(inst.dir / L"ModConfigs" / L"A_Cfg.json", "{}");
+    writeFile(inst.dir / L"Worlds" / L"Mundo.wld", "wld");
+    writeFile(inst.dir / L"Worlds" / L"Mundo.twld", "twld");
+    writeFile(inst.dir / L"Players" / L"Heroe.plr", "plr");
+    return inst;
+}
+
+TEST(inst_junction_roundtrip) {
+    fs::path base = selfTestTempDir(L"inst-junction");
+    fs::create_directories(base / L"target");
+    writeFile(base / L"target" / L"dato.txt", "hola");
+    fs::path link = base / L"link";
+    CHECK(createJunction(link, base / L"target"), L"createJunction fallo");
+    auto t = junctionTarget(link);
+    CHECK(t && fs::equivalent(*t, base / L"target"), t ? t->wstring() : L"(sin destino)");
+    CHECK(isReparsePoint(link), L"la union deberia ser punto de reanalisis");
+    CHECK(readFile(link / L"dato.txt") == "hola", L"no se ve el archivo a traves de la union");
+    CHECK(!junctionTarget(base / L"target").has_value(), L"una carpeta normal no es union");
+    CHECK(!isReparsePoint(base / L"target"), L"carpeta normal");
+    CHECK(!removeJunction(base / L"target"), L"removeJunction no debe tocar carpetas normales");
+    CHECK(fs::exists(base / L"target" / L"dato.txt"), L"removeJunction borro una carpeta normal");
+    CHECK(removeJunction(link), L"removeJunction fallo");
+    CHECK(!fs::exists(link), L"la union sigue");
+    CHECK(readFile(base / L"target" / L"dato.txt") == "hola", L"quitar la union borro el destino");
+    // No se crea sobre una carpeta con contenido ni hacia un destino inexistente.
+    fs::create_directories(base / L"lleno");
+    writeFile(base / L"lleno" / L"x.txt", "x");
+    CHECK(!createJunction(base / L"lleno", base / L"target"), L"no debe pisar una carpeta con archivos");
+    CHECK(fs::exists(base / L"lleno" / L"x.txt"), L"piso la carpeta");
+    CHECK(!createJunction(base / L"link2", base / L"no-existe"), L"destino inexistente");
+    CHECK(!fs::exists(base / L"link2"), L"dejo restos");
+    // Carpeta vacia: se convierte en union.
+    fs::create_directories(base / L"vacia");
+    CHECK(createJunction(base / L"vacia", base / L"target") && junctionTarget(base / L"vacia"), L"carpeta vacia");
+    removeTreeNoFollow(base);
+}
+
+TEST(inst_remove_tree_never_follows_junctions) {
+    fs::path base = selfTestTempDir(L"inst-removetree");
+    fs::create_directories(base / L"afuera");
+    writeFile(base / L"afuera" / L"mundo.wld", "precioso");
+    fs::create_directories(base / L"arbol" / L"sub" / L"subsub");
+    writeFile(base / L"arbol" / L"a.txt", "a");
+    writeFile(base / L"arbol" / L"sub" / L"subsub" / L"b.txt", "b");
+    SetFileAttributesW((base / L"arbol" / L"a.txt").c_str(), FILE_ATTRIBUTE_READONLY);
+    CHECK(createJunction(base / L"arbol" / L"sub" / L"Worlds", base / L"afuera"), L"createJunction");
+    CHECK(treeSizeNoFollow(base / L"arbol") == 2, L"el tamano no debe contar lo de la union: " +
+                                                       std::to_wstring(treeSizeNoFollow(base / L"arbol")));
+    int files = 0;
+    forEachFileNoFollow(base / L"arbol", [&](const fs::path&) { files++; return true; });
+    CHECK(files == 2, L"forEachFileNoFollow entro en la union: " + std::to_wstring(files));
+    CHECK(removeTreeNoFollow(base / L"arbol"), L"removeTreeNoFollow fallo");
+    CHECK(!fs::exists(base / L"arbol"), L"el arbol sigue");
+    CHECK(readFile(base / L"afuera" / L"mundo.wld") == "precioso", L"BORRO EL DESTINO DE LA UNION");
+    CHECK(removeTreeNoFollow(base / L"no-existe"), L"algo que no existe ya esta borrado");
+    removeTreeNoFollow(base);
+}
+
+TEST(inst_srvside_create) {
+    fs::path root = selfTestTempDir(L"inst-create") / L"Instancias";
+    Instance inst = instFake(root, L"Pack");
+    CHECK(!hasServerSide(inst), L"todavia no tiene servidor");
+    CHECK(hostSaveDir(inst) == inst.dir, L"sin servidor se hostea con la carpeta del cliente");
+    std::wstring err;
+    CHECK(createServerSide(inst, true, &err), L"createServerSide: " + err);
+    fs::path srv = serverSaveDir(inst);
+    CHECK(srv == inst.dir / L"Servidor", srv.wstring());
+    CHECK(hasServerSide(inst), L"hasServerSide");
+    CHECK(hostSaveDir(inst) == srv, L"con servidor se hostea con Servidor");
+    CHECK(readFile(srv / L"Mods" / L"A.tmod") == "tmod-a", L"no copio los mods");
+    CHECK(readFile(srv / L"Mods" / L"enabled.json") == "[\"A\"]", L"no copio enabled.json");
+    CHECK(fs::exists(srv / L"ModConfigs" / L"A_Cfg.json"), L"no copio ModConfigs");
+    CHECK(!fs::exists(srv / L"Players"), L"el servidor no tiene personajes");
+    auto t = junctionTarget(srv / L"Worlds");
+    CHECK(t && fs::equivalent(*t, inst.dir / L"Worlds"), L"Worlds deberia ser union a los mundos del cliente");
+    CHECK(readFile(srv / L"Worlds" / L"Mundo.wld") == "wld", L"el servidor no ve los mundos");
+    // Un mundo nuevo del servidor aparece en el cliente (y al reves).
+    writeFile(srv / L"Worlds" / L"Nuevo.wld", "nuevo");
+    CHECK(fs::exists(inst.dir / L"Worlds" / L"Nuevo.wld"), L"el cliente no ve el mundo creado por el servidor");
+    CHECK(listWorldsIn(srv / L"Worlds").size() == listWorldsIn(inst.dir / L"Worlds").size(), L"listas distintas");
+    // Los mods del servidor son independientes.
+    writeFile(srv / L"Mods" / L"SoloServidor.tmod", "s");
+    CHECK(!fs::exists(inst.dir / L"Mods" / L"SoloServidor.tmod"), L"los mods del servidor no son del cliente");
+    CHECK(countModsIn(srv / L"Mods") == 2 && countModsIn(inst.dir / L"Mods") == 1, L"countModsIn");
+    // Otra vez: ya existe.
+    CHECK(!createServerSide(inst, true, &err), L"no debe crearse dos veces");
+    // Sin copiar mods: Mods vacio (pero existe).
+    Instance inst2 = instFake(root, L"Pack2");
+    CHECK(createServerSide(inst2, false, &err), L"sin copiar: " + err);
+    CHECK(fs::is_directory(serverSaveDir(inst2) / L"Mods") && countModsIn(serverSaveDir(inst2) / L"Mods") == 0,
+          L"Mods del servidor deberia estar vacio");
+    // Instancia sin carpeta Worlds todavia: se crea para poder enlazarla.
+    Instance inst3 = instFake(root, L"Pack3");
+    fs::remove_all(inst3.dir / L"Worlds");
+    CHECK(createServerSide(inst3, false, &err) && fs::is_directory(inst3.dir / L"Worlds"), L"sin Worlds: " + err);
+    removeTreeNoFollow(root.parent_path());
+}
+
+TEST(inst_srvside_delete_keeps_shared_worlds) {
+    fs::path root = selfTestTempDir(L"inst-delsrv") / L"Instancias";
+    Instance inst = instFake(root, L"Pack");
+    std::wstring err;
+    CHECK(createServerSide(inst, true, &err), L"createServerSide: " + err);
+    CHECK(deleteServerSide(inst, root), L"deleteServerSide fallo");
+    CHECK(!fs::exists(serverSaveDir(inst)), L"Servidor sigue");
+    CHECK(!hasServerSide(inst), L"hasServerSide tras borrar");
+    CHECK(readFile(inst.dir / L"Worlds" / L"Mundo.wld") == "wld", L"BORRO LOS MUNDOS COMPARTIDOS");
+    CHECK(fs::exists(inst.dir / L"Worlds" / L"Mundo.twld"), L"BORRO EL .twld");
+    CHECK(fs::exists(inst.dir / L"Mods" / L"A.tmod") && fs::exists(inst.dir / L"Players" / L"Heroe.plr"),
+          L"toco el cliente");
+    // Fuera de root: se niega (todo sigue en la carpeta temporal).
+    fs::path other = selfTestTempDir(L"inst-delsrv-otro") / L"Instancias";
+    CHECK(createServerSide(inst, false, &err), L"recrear: " + err);
+    CHECK(!deleteServerSide(inst, other), L"deberia negarse fuera de su carpeta Instancias");
+    CHECK(fs::exists(serverSaveDir(inst) / L"Mods"), L"borro pese a la guarda");
+    // Si Servidor\Worlds es una carpeta real con mundos (no la union), no se borra: serian mundos unicos.
+    removeJunction(serverSaveDir(inst) / L"Worlds");
+    fs::create_directories(serverSaveDir(inst) / L"Worlds");
+    writeFile(serverSaveDir(inst) / L"Worlds" / L"Unico.wld", "u");
+    CHECK(!deleteServerSide(inst, root), L"no debe borrar mundos reales del servidor");
+    CHECK(fs::exists(serverSaveDir(inst) / L"Worlds" / L"Unico.wld"), L"borro un mundo unico");
+    removeTreeNoFollow(root.parent_path());
+    removeTreeNoFollow(other.parent_path());
+}
+
+TEST(inst_delete_instance_never_follows_junctions) {
+    fs::path base = selfTestTempDir(L"inst-delinst");
+    fs::path root = base / L"Instancias";
+    Instance inst = instFake(root, L"Pack");
+    std::wstring err;
+    CHECK(createServerSide(inst, true, &err), L"createServerSide: " + err);
+    // Una union extra dentro de la instancia hacia algo de fuera (no debe tocarse).
+    fs::create_directories(base / L"Afuera");
+    writeFile(base / L"Afuera" / L"Ajeno.wld", "ajeno");
+    CHECK(createJunction(inst.dir / L"Extra", base / L"Afuera"), L"union extra");
+    CHECK(deleteInstance(inst, root), L"deleteInstance fallo");
+    CHECK(!fs::exists(inst.dir), L"la instancia sigue");
+    CHECK(readFile(base / L"Afuera" / L"Ajeno.wld") == "ajeno", L"BORRO ALGO FUERA DE LA INSTANCIA");
+    CHECK(fs::exists(root), L"borro la carpeta Instancias");
+    // Guarda: fuera de root se niega.
+    Instance inst2 = instFake(base / L"OtraParte", L"Pack");
+    CHECK(!deleteInstance(inst2, root), L"deberia negarse fuera de root");
+    CHECK(fs::exists(inst2.dir / L"Worlds" / L"Mundo.wld"), L"borro pese a la guarda");
+    removeTreeNoFollow(base);
+}
+
+TEST(inst_ensure_worlds_link_repoints) {
+    fs::path base = selfTestTempDir(L"inst-ensure");
+    Instance inst = instFake(base / L"Instancias", L"Pack");
+    std::wstring err;
+    CHECK(createServerSide(inst, false, &err), L"createServerSide: " + err);
+    // Simula que la union apunta a un sitio viejo (instancia movida).
+    fs::create_directories(base / L"Viejo");
+    writeFile(base / L"Viejo" / L"Viejo.wld", "v");
+    removeJunction(serverSaveDir(inst) / L"Worlds");
+    CHECK(createJunction(serverSaveDir(inst) / L"Worlds", base / L"Viejo"), L"union vieja");
+    CHECK(ensureServerWorldsLink(inst), L"ensureServerWorldsLink");
+    auto t = junctionTarget(serverSaveDir(inst) / L"Worlds");
+    CHECK(t && fs::equivalent(*t, inst.dir / L"Worlds"), L"no reapunto la union");
+    CHECK(fs::exists(base / L"Viejo" / L"Viejo.wld"), L"borro el destino viejo");
+    // Falta la union: se crea.
+    removeJunction(serverSaveDir(inst) / L"Worlds");
+    CHECK(ensureServerWorldsLink(inst) && junctionTarget(serverSaveDir(inst) / L"Worlds"), L"no la recreo");
+    // Sin lado servidor: no hace nada.
+    Instance inst2 = instFake(base / L"Instancias", L"Pack2");
+    CHECK(!ensureServerWorldsLink(inst2) && !fs::exists(serverSaveDir(inst2)), L"creo Servidor sin pedirlo");
+    removeTreeNoFollow(base);
+}
+
+// Guardas puras: nunca se llama a una funcion de borrado con estas rutas.
+TEST(inst_guards_pure) {
+    fs::path root = instancesDir();
+    CHECK(isServerSideFolder(root / L"Algo" / L"Servidor", root), L"Instancias\\Algo\\Servidor si");
+    CHECK(!isServerSideFolder(root / L"Servidor", root), L"Instancias\\Servidor no");
+    CHECK(!isServerSideFolder(root / L"Algo", root), L"una instancia no es su servidor");
+    CHECK(!isServerSideFolder(root / L"Algo" / L"Mods", root), L"Mods no");
+    CHECK(!isServerSideFolder(root / L"Algo" / L"Servidor" / L"Worlds", root), L"Servidor\\Worlds no");
+    CHECK(!isServerSideFolder(root / L"Algo" / L"Servidor" / L"..", root), L"Servidor\\.. no");
+    CHECK(!isServerSideFolder(root / L".." / L"Servidor", root), L"..\\Servidor no");
+    CHECK(!isServerSideFolder(worldsDir().parent_path(), root), L"la carpeta normal no");
+    CHECK(!isServerSideFolder(L"", root), L"vacia no");
+    CHECK(!isServerSideFolder(root / L"Algo" / L"Servidor", L""), L"root vacio no");
+    CHECK(isInstanceFolderIn(root / L"Algo", root), L"instancia si");
+    CHECK(!isInstanceFolderIn(root, root), L"root no");
+    CHECK(!isInstanceFolderIn(root / L"..", root), L".. no");
+    CHECK(!isInstanceFolderIn(root / L"Algo" / L"Servidor", root), L"subcarpeta no");
+    CHECK(!isInstanceFolderIn(root / L"Algo", L""), L"root vacio no");
+    CHECK(isInstanceFolderIn(fs::path(L"C:\\t\\I\\X"), L"C:\\t\\I"), L"root inyectado");
+    CHECK(isInstanceFolder(root / L"Algo") && !isInstanceFolder(root / L"Algo" / L"Servidor"), L"guarda original");
+}
+
+TEST(inst_save_dir_belongs) {
+    fs::path inst = L"C:\\x\\Instancias\\Pack";
+    CHECK(saveDirBelongsTo(inst, inst), L"cliente");
+    CHECK(saveDirBelongsTo(inst / L"Servidor", inst), L"servidor");
+    CHECK(!saveDirBelongsTo(L"C:\\x\\Instancias\\Pack2", inst), L"otra instancia");
+    CHECK(!saveDirBelongsTo(L"C:\\x\\Instancias\\Pack2\\Servidor", inst), L"servidor de otra");
+    CHECK(!saveDirBelongsTo(inst / L"Mods", inst), L"Mods no");
+    CHECK(!saveDirBelongsTo(L"", inst), L"vacio");
+}
+
+TEST(inst_players_in) {
+    fs::path base = selfTestTempDir(L"inst-players");
+    fs::create_directories(base / L"Players");
+    writeFile(base / L"Players" / L"B.plr", "b");
+    writeFile(base / L"Players" / L"A.plr", "a");
+    writeFile(base / L"Players" / L"A.tplr", "a");
+    writeFile(base / L"Players" / L"A.plr.bak", "a");
+    auto list = playersIn(base);
+    CHECK(list.size() == 2 && list[0].filename() == L"A.plr" && list[1].filename() == L"B.plr",
+          std::to_wstring(list.size()));
+    CHECK(playersIn(base / L"no-existe").empty(), L"carpeta inexistente");
+}

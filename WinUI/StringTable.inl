@@ -321,4 +321,8 @@ static const StringDef kStrings[] = {
     {"ddns.checking", L"Actualizando...", L"Updating...", L"更新中..."},
     {"ddns.ok", L"{0} apunta a tu IP ({1}). Se revisa cada 5 minutos.", L"{0} points to your IP ({1}). Checked every 5 minutes.", L"{0} はあなたのIP ({1}) を指しています。5分ごとに確認します。"},
     {"srv.howdns", L"Amigos: {0}, puerto {1}.  ", L"Friends: {0}, port {1}.  ", L"フレンド: {0}, ポート {1}。  "},
+    // feat/instancias
+    {"inst.err.exists", L"Esta instancia ya tiene servidor.", L"This instance already has a server.", L"このインスタンスには既にサーバーがあります。"},
+    {"inst.err.copy", L"No se pudieron copiar los mods del cliente al servidor.", L"Could not copy the client's mods to the server.", L"クライアントのModをサーバーにコピーできませんでした。"},
+    {"inst.err.junction", L"No se pudo enlazar la carpeta de mundos del servidor con la del cliente (¿disco que no es NTFS?).", L"Could not link the server's worlds folder to the client's (is the drive not NTFS?).", L"サーバーのワールドフォルダーをクライアントにリンクできませんでした (NTFS以外のドライブ?)。"},
 };
