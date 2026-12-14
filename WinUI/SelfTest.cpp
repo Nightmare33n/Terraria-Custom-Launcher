@@ -1547,3 +1547,178 @@ TEST(mods_workshop_live_search) {
         if (it.id == L"2760520795") found = it.previewUrl.rfind(L"https://", 0) == 0 && !it.title.empty();
     CHECK(found, L"no aparecio Particle Library (" + std::to_wstring(items->size()) + L" resultados)");
 }
+
+#include "ModLibrary.h"
+
+static const InstalledMod* findInstalled(const std::vector<InstalledMod>& mods, const std::wstring& name) {
+    for (auto& m : mods)
+        if (m.name == name) return &m;
+    return nullptr;
+}
+
+static void fakeMod(const fs::path& f, const std::string& name, const std::string& version,
+                    const std::string& tml = "2026.6.3.4") {
+    std::error_code ec;
+    fs::create_directories(f.parent_path(), ec);
+    std::string info = fakeInfo("[c/FFFFFF:" + name + "] Bonito");
+    writeFakeTmod(f, name, version, tml, {{"Info", info, (uint32_t)info.size()}});
+}
+
+TEST(mods_enabled_json_format_and_toggle) {
+    CHECK(formatEnabledJson({L"A", L"B"}, true) == "[\r\n  \"A\",\r\n  \"B\"\r\n]\r\n", L"formato con salto final");
+    CHECK(formatEnabledJson({L"A"}, false) == "[\r\n  \"A\"\r\n]", L"formato sin salto final");
+    CHECK(formatEnabledJson({}, false) == "[]", L"vacio");
+    CHECK(formatEnabledJson({L"a\"b\\c"}, false) == "[\r\n  \"a\\\"b\\\\c\"\r\n]", L"escapes");
+    fs::path f = selfTestTempDir(L"mods_enabled") / L"Mods" / L"enabled.json";
+    fs::create_directories(f.parent_path());
+    writeFile(f, "[\r\n  \"Uno\",\r\n  \"Dos\",\r\n  \"Tres\"\r\n]");
+    CHECK(setModEnabled(f, L"Dos", false), L"desactivar");
+    CHECK(readFile(f) == "[\r\n  \"Uno\",\r\n  \"Tres\"\r\n]", L"quito Dos conservando orden y sin salto final");
+    CHECK(setModEnabled(f, L"Cuatro", true), L"activar");
+    CHECK(setModEnabled(f, L"Cuatro", true), L"activar dos veces");
+    auto names = readEnabledJson(f);
+    CHECK(names.size() == 3 && names[2] == L"Cuatro", std::to_wstring(names.size()));
+    // con salto final se conserva
+    writeFile(f, "[\r\n  \"Uno\"\r\n]\r\n");
+    CHECK(setModEnabled(f, L"Dos", true) && readFile(f) == "[\r\n  \"Uno\",\r\n  \"Dos\"\r\n]\r\n", L"salto final");
+    // sin archivo: se crea
+    fs::path g = f.parent_path() / L"otro" / L"enabled.json";
+    fs::create_directories(g.parent_path());
+    CHECK(setModEnabled(g, L"X", true) && readEnabledJson(g) == std::vector<std::wstring>{L"X"}, L"crear");
+}
+
+TEST(mods_cmdline_profile_predicate) {
+    std::wstring dotnet = L"\"C:\\Steam\\steamapps\\common\\tModLoader\\dotnet\\dotnet.exe\" ";
+    std::wstring client = dotnet + L"tModLoader.dll";
+    std::wstring server = dotnet + L"tModLoader.dll -server -config serverconfig.txt";
+    std::wstring inst = dotnet + L"tModLoader.dll -tmlsavedirectory \"C:\\Users\\x\\Documents\\TerrariaServerManager\\Instancias\\Pack A\" -steamworkshopfolder none";
+    std::optional<fs::path> instDir = fs::path(L"C:\\Users\\X\\Documents\\TerrariaServerManager\\Instancias\\Pack A\\");
+    CHECK(commandLineUsesProfile(client, std::nullopt), L"cliente normal = principal");
+    CHECK(commandLineUsesProfile(server, std::nullopt), L"servidor normal = principal");
+    CHECK(!commandLineUsesProfile(inst, std::nullopt), L"instancia no es principal");
+    CHECK(commandLineUsesProfile(inst, instDir), L"instancia (mayusculas y barra final)");
+    CHECK(!commandLineUsesProfile(inst, fs::path(L"C:\\Users\\x\\Documents\\TerrariaServerManager\\Instancias\\Pack")),
+          L"otra instancia con prefijo igual");
+    CHECK(!commandLineUsesProfile(client, instDir), L"cliente normal no usa la instancia");
+    CHECK(!commandLineUsesProfile(L"\"C:\\Windows\\notepad.exe\" algo.txt", std::nullopt), L"otro programa");
+    CHECK(commandLineUsesProfile(dotnet + L"tModLoader.dll -tmlsavedirectory C:\\Inst\\B -server", fs::path(L"C:/Inst/B")),
+          L"sin comillas y con /");
+}
+
+// Solo lectura: lista los procesos (debe verse este mismo).
+TEST(mods_running_cmdlines_readonly) {
+    auto all = runningCommandLines();
+    bool self = false;
+    for (auto& c : all) self |= c.find(L"--selftest") != std::wstring::npos;
+    CHECK(all.size() > 5 && self, std::to_wstring(all.size()) + L" procesos");
+}
+
+TEST(mods_list_temp_profile) {
+    fs::path base = selfTestTempDir(L"mods_list");
+    fs::path ws = base / L"workshop", mods = base / L"inst" / L"Mods";
+    fakeMod(ws / L"100" / L"2026.6" / L"A.tmod", "A", "1.1");
+    fakeMod(ws / L"200" / L"2026.6" / L"B.tmod", "B", "2.0");
+    fakeMod(mods / L"A.tmod", "A", "1.0");
+    fakeMod(mods / L"B.tmod", "B", "2.0");
+    fakeMod(mods / L"C.tmod", "C", "0.5");
+    fakeMod(mods / L"D.tmod", "D", "3.0", "2099.1.1.1");
+    writeFile(mods / L"enabled.json", "[\r\n  \"A\",\r\n  \"C\"\r\n]");
+
+    // Como el juego normal: Mods + Workshop.
+    ModProfile main{L"Principal", mods, ws, std::nullopt};
+    auto list = listInstalledMods(main, L"2026.10.3.1", ws);
+    CHECK(list.size() == 4, std::to_wstring(list.size()));
+    auto a = findInstalled(list, L"A");
+    CHECK(a && a->source == ModSource::Workshop && a->version == L"1.1" && a->workshopId == L"100" && a->enabled,
+          a ? a->version : L"falta A");
+    CHECK(a && a->localVersion == L"1.0" && a->newerVersion == L"1.1", L"A: copia suelta vieja");
+    CHECK(a && a->displayName == L"A Bonito", a ? a->displayName : L"");
+    auto b = findInstalled(list, L"B");
+    CHECK(b && b->source == ModSource::Workshop && !b->enabled && b->newerVersion.empty(), L"B: empate gana Workshop");
+    auto c = findInstalled(list, L"C");
+    CHECK(c && c->source == ModSource::Local && c->enabled && c->compatible && c->file == mods / L"C.tmod", L"C suelto");
+    auto d = findInstalled(list, L"D");
+    CHECK(d && !d->compatible && d->version == L"3.0", L"D incompatible");
+
+    // Como una instancia: solo su Mods; el Workshop de Steam sirve de referencia.
+    ModProfile inst{L"Pack", mods, std::nullopt, base / L"inst"};
+    list = listInstalledMods(inst, L"2026.10.3.1", ws);
+    a = findInstalled(list, L"A");
+    CHECK(a && a->source == ModSource::Local && a->version == L"1.0" && a->newerVersion == L"1.1" &&
+              a->newerFile == ws / L"100" / L"2026.6" / L"A.tmod" && a->workshopId == L"100",
+          a ? a->version + L" / " + a->newerVersion : L"falta A");
+    b = findInstalled(list, L"B");
+    CHECK(b && b->source == ModSource::Local && b->newerVersion.empty(), L"B igual al Workshop: sin aviso");
+}
+
+TEST(mods_install_temp_profile) {
+    fs::path base = selfTestTempDir(L"mods_install");
+    fs::path mods = base / L"inst" / L"Mods";
+    fakeMod(mods / L"A.tmod", "A", "1.0");
+    fakeMod(mods / L"Otro nombre.tmod", "A", "0.9");  // copia vieja con otro nombre de archivo
+    writeFile(mods / L"enabled.json", "[\r\n  \"C\"\r\n]\r\n");
+    fakeMod(base / L"bajado" / L"A.tmod", "A", "1.1");
+    fakeMod(base / L"viejo" / L"A.tmod", "A", "0.5");
+    fakeMod(base / L"bajado" / L"E.tmod", "E", "1.0");
+    ModProfile p{L"Pack", mods, std::nullopt, base / L"inst"};
+    CHECK(modsBackupDir(p).parent_path() == base / L"inst" / L"Respaldo_mods", modsBackupDir(p).wstring());
+
+    std::wstring err;
+    auto r = installTmodIntoProfile(base / L"bajado" / L"A.tmod", p, &err);
+    CHECK(r && r->name == L"A" && r->version == L"1.1" && !r->alreadyInstalled, L"instalar A: " + err);
+    if (!r) return;
+    auto info = readTmodHeader(mods / L"A.tmod");
+    CHECK(info && info->version == L"1.1", L"A.tmod nuevo en su lugar");
+    CHECK(!fs::exists(mods / L"Otro nombre.tmod"), L"la otra copia vieja tambien va al respaldo");
+    CHECK(fs::exists(r->backupDir / L"A.tmod") && fs::exists(r->backupDir / L"Otro nombre.tmod"), r->backupDir.wstring());
+    CHECK(r->backupDir.parent_path() == base / L"inst" / L"Respaldo_mods", r->backupDir.wstring());
+    CHECK(readFile(mods / L"enabled.json") == "[\r\n  \"C\",\r\n  \"A\"\r\n]\r\n", L"A activado");
+
+    auto again = installTmodIntoProfile(base / L"bajado" / L"A.tmod", p, &err);
+    CHECK(again && again->alreadyInstalled && again->backupDir.empty(), L"misma version: no se toca");
+    auto older = installTmodIntoProfile(base / L"viejo" / L"A.tmod", p, &err);
+    CHECK(older && older->alreadyInstalled, L"no baja de version");
+    CHECK(readTmodHeader(mods / L"A.tmod")->version == L"1.1", L"sigue la 1.1");
+
+    auto e = installTmodIntoProfile(base / L"bajado" / L"E.tmod", p, &err);
+    CHECK(e && fs::exists(mods / L"E.tmod") && readEnabledJson(mods / L"enabled.json").size() == 3, L"E nuevo");
+    CHECK(!installTmodIntoProfile(base / L"no-existe.tmod", p, &err) && !err.empty(), L"archivo invalido");
+}
+
+TEST(mods_workshop_cache_roundtrip) {
+    fs::path f = selfTestTempDir(L"mods_cache") / L"workshop.json";
+    CHECK(loadWorkshopCache(f).empty(), L"sin archivo");
+    WorkshopCache c;
+    c[L"2760520795"] = {L"ParticleLibrary", L"3.0.1"};
+    c[L"42"] = {L"Mod\"Raro", L"1"};
+    CHECK(saveWorkshopCache(f, c), L"guardar");
+    auto back = loadWorkshopCache(f);
+    CHECK(back.size() == 2 && back[L"2760520795"].name == L"ParticleLibrary" && back[L"42"].name == L"Mod\"Raro" &&
+              back[L"2760520795"].version == L"3.0.1",
+          std::to_wstring(back.size()));
+    writeFile(f, "{basura");
+    CHECK(loadWorkshopCache(f).empty(), L"basura");
+    // Desde una carpeta del Workshop (solo lectura).
+    auto real = workshopCacheFromFolder(kWorkshop, L"2026.10.3.1");
+    CHECK(real.count(L"2824688072") && real[L"2824688072"].name == L"CalamityMod", L"CalamityMod en el Workshop");
+}
+
+// Solo lectura: el perfil Principal real.
+TEST(mods_list_real_principal_readonly) {
+    std::string before = readFile(mainModsDir() / L"enabled.json");
+    Config cfg = loadConfig();
+    auto profiles = defaultModProfiles(cfg);
+    CHECK(!profiles.empty() && profiles[0].modsDir == mainModsDir() && profiles[0].workshopDir &&
+              !profiles[0].saveDir,
+          L"Principal");
+    if (profiles.empty()) return;
+    auto list = listInstalledMods(profiles[0], installedTmlVersion(cfg.tmlPath), steamWorkshopDir(cfg));
+    auto cal = findInstalled(list, L"CalamityMod");
+    CHECK(cal && cal->source == ModSource::Workshop && cal->workshopId == L"2824688072", L"CalamityMod");
+    auto cdt = findInstalled(list, L"ColoredDamageTypes");
+    CHECK(cdt && cdt->source == ModSource::Local && cdt->displayName == L"Colored Damage Types", L"ColoredDamageTypes");
+    size_t enabled = 0;
+    for (auto& m : list) enabled += m.enabled;
+    CHECK(enabled == readEnabledJson(mainModsDir() / L"enabled.json").size(), std::to_wstring(enabled));
+    CHECK(readFile(mainModsDir() / L"enabled.json") == before, L"listar no debe tocar enabled.json");
+}

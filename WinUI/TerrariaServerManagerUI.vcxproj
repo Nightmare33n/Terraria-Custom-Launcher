@@ -125,6 +125,7 @@
     <ClInclude Include="SteamLocate.h" />
     <ClInclude Include="TmodArchive.h" />
     <ClInclude Include="Workshop.h" />
+    <ClInclude Include="ModLibrary.h" />
     <None Include="StringTable.inl" />
   </ItemGroup>
   <ItemGroup>
@@ -187,6 +188,9 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Workshop.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="ModLibrary.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
   </ItemGroup>
