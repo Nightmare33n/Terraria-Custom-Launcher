@@ -1,5 +1,6 @@
 #include "corepch.h"
 #include "Xnb.h"
+#include "SteamLocate.h"
 
 #include <wincodec.h>
 
@@ -373,7 +374,13 @@ fs::path terrariaImagesDir() {
     fs::path tml = loadConfig().tmlPath;
     fs::path p = tml.parent_path() / L"Terraria" / L"Content" / L"Images";
     std::error_code ec;
-    return fs::exists(p, ec) ? p : fs::path();
+    if (fs::exists(p, ec)) return p;
+    // Terraria en otra biblioteca de Steam: se busca una vez y se recuerda.
+    static const fs::path found = [] {
+        auto t = findTerrariaInstall();
+        return t ? *t / L"Content" / L"Images" : fs::path();
+    }();
+    return !found.empty() && fs::exists(found, ec) ? found : fs::path();
 }
 
 std::optional<Texture> loadXnbTexture(const fs::path& file) {

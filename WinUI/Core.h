@@ -32,6 +32,8 @@ struct Config {
 };
 
 Config loadConfig();
+// Si cfg.tmlPath no contiene tModLoader.dll, lo busca (Steam/registro). true si cambio la ruta.
+bool resolveTmlPath(Config& cfg);
 Config parseConfig(const std::string& text);
 std::string serializeConfig(const Config& c);
 void saveConfig(const Config& c);

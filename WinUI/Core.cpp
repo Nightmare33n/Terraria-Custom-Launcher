@@ -2,6 +2,7 @@
 #include <netfw.h>
 #include "Strings.h"
 #include "Core.h"
+#include "SteamLocate.h"
 
 #include <algorithm>
 #include <chrono>
@@ -175,14 +176,27 @@ Config parseConfig(const std::string& text) {
     return c;
 }
 
+bool resolveTmlPath(Config& cfg) {
+    std::error_code ec;
+    if (fs::is_regular_file(fs::path(cfg.tmlPath) / L"tModLoader.dll", ec)) return false;
+    auto found = findTModLoaderInstall();
+    if (!found) return false;
+    cfg.tmlPath = found->wstring();
+    return true;
+}
+
 Config loadConfig() {
     std::error_code ec;
     if (!fs::exists(configPath(), ec)) {
         Config c;
+        resolveTmlPath(c);
         saveConfig(c);
         return c;
     }
-    return parseConfig(readFile(configPath()));
+    Config c = parseConfig(readFile(configPath()));
+    // tModLoader en otra biblioteca/disco (o movido): se busca y se guarda la ruta encontrada.
+    if (resolveTmlPath(c)) saveConfig(c);
+    return c;
 }
 
 fs::path worldsDir() {

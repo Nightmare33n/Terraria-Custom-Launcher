@@ -122,6 +122,7 @@
     <ClInclude Include="GameFiles.h" />
     <ClInclude Include="GameArt.h" />
     <ClInclude Include="Ddns.h" />
+    <ClInclude Include="SteamLocate.h" />
     <None Include="StringTable.inl" />
   </ItemGroup>
   <ItemGroup>
@@ -172,6 +173,9 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="GameArt.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="SteamLocate.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Ddns.cpp">

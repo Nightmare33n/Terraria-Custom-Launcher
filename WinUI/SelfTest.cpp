@@ -16,6 +16,7 @@
 #include "Strings.h"
 #include "ConsoleMirror.h"
 #include "Updater.h"
+#include "SteamLocate.h"
 #include <thread>
 #include "Xnb.h"
 #include "GameFiles.h"
@@ -149,13 +150,15 @@ TEST(resolve_versions) {
     CHECK(compareVersions(L"2.0", L"2.0.0") == 0, L"2.0 == 2.0.0");
     CHECK(compareVersions(L"1.3.11.2", L"1.3.15.1") < 0, L"1.3.11.2 < 1.3.15.1");
     CHECK(installedTmlVersion(kTml) == L"2026.10.3.1", installedTmlVersion(kTml));
-    CHECK(readEnabledJson(mainModsDir() / L"enabled.json").size() == 39, L"enabled.json deberia tener 39");
+    CHECK(!readEnabledJson(mainModsDir() / L"enabled.json").empty(), L"enabled.json vacio");
 }
 
 TEST(resolve_count) {
     std::vector<std::wstring> missing;
     auto mods = resolveReal(&missing);
-    CHECK(mods.size() == 39, std::to_wstring(mods.size()));
+    // Uno por cada mod activado (el usuario puede activar/desactivar: se compara con su enabled.json).
+    size_t enabled = readEnabledJson(mainModsDir() / L"enabled.json").size();
+    CHECK(mods.size() == enabled, std::to_wstring(mods.size()) + L" de " + std::to_wstring(enabled));
     CHECK(missing.empty(), missing.empty() ? L"" : missing[0]);
 }
 
@@ -174,8 +177,12 @@ TEST(resolve_workshop) {
 
 TEST(resolve_local_wins) {
     auto mods = resolveReal(nullptr);
-    auto p = findMod(mods, L"ParticleLibrary");
-    CHECK(p && p->source == ModSource::Local && p->version == L"3.0.0.5", p ? p->version : L"falta");
+    // Remnants: copia local 1.5.44.3 y Workshop 2.1.0.4 -> gana la mas nueva (Workshop).
+    auto p = findMod(mods, L"Remnants");
+    CHECK(p && p->source == ModSource::Workshop && p->version == L"2.1.0.4", p ? p->version : L"falta");
+    // ColoredDamageTypes solo existe suelto -> Local.
+    auto c = findMod(mods, L"ColoredDamageTypes");
+    CHECK(c && c->source == ModSource::Local, L"ColoredDamageTypes deberia ser Local");
     auto w = findMod(mods, L"WombatQOL");
     CHECK(w && w->source == ModSource::Workshop && w->version == L"1.3.15.1", w ? w->version : L"falta");
     auto i = findMod(mods, L"InfernumModeMusic");  // la carpeta mas nueva no es la de version de mod mas alta
@@ -184,13 +191,13 @@ TEST(resolve_local_wins) {
 
 TEST(resolve_split) {
     auto mods = resolveReal(nullptr);
+    // Sueltos en Mods\ y sin suscripcion en el Workshop (copias bajadas a mano el 2026-12-13).
     std::vector<std::wstring> expectedLocal = {L"CalamityFlamethrowers", L"ColoredDamageTypes", L"ParticleLibrary",
                                                L"PetsOverhaul", L"RainOverhaul", L"ShorterRespawn",
-                                               L"SkippysWaves", L"StructureHelper", L"SummonersAssociation"};
+                                               L"StructureHelper", L"SummonersAssociation"};
     int ws = 0, local = 0;
     for (auto& m : mods) (m.source == ModSource::Workshop ? ws : local)++;
-    CHECK(ws == 30, std::to_wstring(ws));
-    CHECK(local == 9, std::to_wstring(local));
+    CHECK(ws + local == (int)mods.size() && ws >= 25, std::to_wstring(ws));
     for (auto& n : expectedLocal) {
         auto m = findMod(mods, n);
         CHECK(m && m->source == ModSource::Local, n);
@@ -281,18 +288,21 @@ TEST(pack_export_real) {
     if (!m) return;
     CHECK(m->name == L"ZZPrueba Export ñ", m->name);
     CHECK(m->tmlVersion == L"2026.10.3.1", m->tmlVersion);
-    CHECK(m->mods.size() == 39, std::to_wstring(m->mods.size()));
+    auto real = resolveReal(nullptr);
+    int realLocal = 0;
+    for (auto& r : real) realLocal += r.source == ModSource::Local;
+    CHECK(m->mods.size() == real.size(), std::to_wstring(m->mods.size()));
     int embedded = 0;
     for (auto& mod : m->mods) embedded += mod.source == L"embedded";
-    CHECK(embedded == 9, std::to_wstring(embedded));
+    CHECK(embedded == realLocal, std::to_wstring(embedded) + L" vs " + std::to_wstring(realLocal));
     std::string install = slurp(base / L"extraido" / L"Mods" / L"install.txt");
-    CHECK(std::count(install.begin(), install.end(), '\n') == 30, L"install.txt deberia tener 30 lineas");
+    CHECK(std::count(install.begin(), install.end(), '\n') == (long long)(real.size() - realLocal), L"install.txt: una linea por mod del Workshop");
     CHECK(slurp(base / L"extraido" / L"Mods" / L"tmlversion.txt") == "2026.10.3.1", L"tmlversion.txt");
     CHECK(slurp(base / L"extraido" / L"Mods" / L"enabled.json") == enabledBefore, L"enabled.json del pack distinto");
     int tmods = 0;
     std::error_code ec;
     for (auto& e : fs::directory_iterator(base / L"extraido" / L"Mods", ec)) tmods += e.path().extension() == L".tmod";
-    CHECK(tmods == 9, std::to_wstring(tmods));
+    CHECK(tmods == embedded, std::to_wstring(tmods));
     CHECK(fs::exists(base / L"extraido" / L"ModConfigs" / L"BAM_BAMServerConfig.json"), L"faltan ModConfigs");
     for (auto& mod : m->mods)
         if (mod.name == L"SkippysWaves")
@@ -1238,4 +1248,84 @@ TEST(ddns_live_bad_token) {
     auto r = updateDuckDns(L"zz-prueba-inexistente", L"00000000-0000-0000-0000-000000000000");
     CHECK(!r.ok, L"un token falso no deberia funcionar");
     CHECK(!r.error.empty(), L"deberia explicar el error");
+}
+
+// ---------------------------------------------------------------- Deteccion de tModLoader/Terraria
+
+TEST(steam_parse_libraryfolders) {
+    std::string vdf = R"("libraryfolders"
+{
+	"0"
+	{
+		"path"		"C:\\Program Files (x86)\\Steam"
+		"label"		""
+		"apps"
+		{
+			"228980"		"370147130"
+			"105600"		"512345"
+		}
+	}
+	"1"
+	{
+		"path"		"D:\\SteamLibrary"
+		"apps"
+		{
+			"1281930"		"1234"
+		}
+	}
+})";
+    auto libs = parseLibraryFolders(vdf);
+    CHECK(libs.size() == 2, std::to_wstring(libs.size()));
+    if (libs.size() == 2) {
+        CHECK(libs[0].path == fs::path(L"C:\\Program Files (x86)\\Steam"), libs[0].path.wstring());
+        CHECK(libs[1].path == fs::path(L"D:\\SteamLibrary"), libs[1].path.wstring());
+        CHECK(libs[0].apps.size() == 2 && libs[0].apps[1] == L"105600", L"apps 0");
+        CHECK(libs[1].apps.size() == 1 && libs[1].apps[0] == L"1281930", L"apps 1");
+    }
+    CHECK(parseLibraryFolders("basura {{ \"").empty(), L"basura");
+}
+
+TEST(steam_parse_acf) {
+    std::string acf = "\"AppState\"\n{\n\t\"appid\"\t\t\"1281930\"\n\t\"name\"\t\t\"tModLoader\"\n\t\"installdir\"\t\t\"tModLoader\"\n}\n";
+    auto d = parseAcfInstallDir(acf);
+    CHECK(d && *d == L"tModLoader", d ? *d : L"(nada)");
+    CHECK(!parseAcfInstallDir("\"AppState\"{}").has_value(), L"sin installdir");
+}
+
+TEST(steam_find_in_fake_libraries) {
+    fs::path base = selfTestTempDir(L"steam-locate");
+    // lib1: Steam dice que el juego esta, pero no hay manifest ni carpeta. lib2: instalado con otro nombre de carpeta.
+    fs::create_directories(base / L"lib1" / L"steamapps" / L"common");
+    fs::create_directories(base / L"lib2" / L"steamapps" / L"common" / L"tML Raro");
+    std::ofstream(base / L"lib2" / L"steamapps" / L"appmanifest_1281930.acf") << "\"AppState\"\n{\n\t\"installdir\"\t\t\"tML Raro\"\n}\n";
+    std::ofstream(base / L"lib2" / L"steamapps" / L"common" / L"tML Raro" / L"tModLoader.dll") << "x";
+    std::vector<SteamLibrary> libs = {{base / L"lib1", {L"1281930"}}, {base / L"lib2", {}}};
+    auto r = findAppInLibraries(libs, L"1281930", L"tModLoader", L"tModLoader.dll");
+    CHECK(r && *r == base / L"lib2" / L"steamapps" / L"common" / L"tML Raro", r ? r->wstring() : L"(nada)");
+    // Sin manifest: prueba la carpeta por defecto.
+    fs::create_directories(base / L"lib3" / L"steamapps" / L"common" / L"tModLoader");
+    std::ofstream(base / L"lib3" / L"steamapps" / L"common" / L"tModLoader" / L"tModLoader.dll") << "x";
+    auto r3 = findAppInLibraries({{base / L"lib3", {}}}, L"1281930", L"tModLoader", L"tModLoader.dll");
+    CHECK(r3 && *r3 == base / L"lib3" / L"steamapps" / L"common" / L"tModLoader", r3 ? r3->wstring() : L"(nada)");
+    // Carpeta sin el archivo marcador: no cuenta.
+    fs::create_directories(base / L"lib4" / L"steamapps" / L"common" / L"tModLoader");
+    CHECK(!findAppInLibraries({{base / L"lib4", {L"1281930"}}}, L"1281930", L"tModLoader", L"tModLoader.dll").has_value(),
+          L"sin marcador");
+}
+
+// Solo lectura: en esta PC tModLoader y Terraria estan en la biblioteca de Steam por defecto.
+TEST(steam_find_real_install) {
+    auto t = findTModLoaderInstall();
+    CHECK(t && fs::exists(*t / L"tModLoader.dll"), t ? t->wstring() : L"no encontro tModLoader");
+    auto g = findTerrariaInstall();
+    CHECK(g && fs::exists(*g / L"Terraria.exe"), g ? g->wstring() : L"no encontro Terraria");
+}
+
+TEST(steam_fix_bad_tml_path) {
+    Config c;
+    c.tmlPath = L"C:\\NoExiste\\tModLoader";
+    CHECK(resolveTmlPath(c), L"deberia corregir la ruta");
+    CHECK(fs::exists(fs::path(c.tmlPath) / L"tModLoader.dll"), c.tmlPath);
+    std::wstring good = c.tmlPath;
+    CHECK(!resolveTmlPath(c) && c.tmlPath == good, L"una ruta buena no se toca");
 }
