@@ -14,6 +14,7 @@
 #include "GameArt.h"
 #include "GameFiles.h"
 #include "Strings.h"
+#include "Memory.h"
 #include "Core.h"
 #include "Instances.h"
 #include "SharePanel.h"
@@ -69,6 +70,9 @@ struct ServerPage {
     InfoBar fwBar{nullptr};  // aviso del firewall (modo IP directa)
     TextBlock playersText{nullptr};
     Dispatching::DispatcherQueueTimer eventTimer{nullptr};
+    Dispatching::DispatcherQueueTimer ramTimer{nullptr};
+    std::wstring ramText;         // "RAM: 3.2 GB" mientras corre
+    bool sawOutOfMemory = false;  // para explicar el cierre
 
     // Mensajes de la app (gris, con [app]).
     void log(const std::wstring& text) {
@@ -78,6 +82,7 @@ struct ServerPage {
     // Lineas reales de la ventana del servidor (llegan desde otro hilo).
     void onServerConsoleLine(const std::wstring& line) {
         ui([this, line]() {
+            if (looksLikeOutOfMemory(line)) sawOutOfMemory = true;
             LineKind kind = classifyLine(line);
             addConsoleLine(line, kind);
             auto who = playerFromLine(line, kind);
@@ -164,7 +169,8 @@ struct ServerPage {
         if (!playersText) return;
         std::wstring names;
         for (auto& p : players) names += (names.empty() ? L"" : L", ") + p;
-        playersText.Text(tr("srv.players") + std::to_wstring(players.size()) + (names.empty() ? L"" : L"  (" + names + L")"));
+        playersText.Text(tr("srv.players") + std::to_wstring(players.size()) + (names.empty() ? L"" : L"  (" + names + L")") +
+                         (ramText.empty() ? L"" : L"   \u00b7   " + ramText));
     }
 
     // Trabajo que bloquea (mandar comandos, esperar guardado) va fuera del hilo de la interfaz.
@@ -546,6 +552,9 @@ struct ServerPage {
             if (profile->incomplete && !hasServerSide(*profile))
                 log(tr("srv.missingmods") + joinNames(profile->missingMods) + tr("srv.userepair"));
         }
+        opts.env = memoryEnvVars(loadMemorySettings(opts.saveDir));
+        sawOutOfMemory = false;
+        ramText.clear();
         runningSaveDir = opts.saveDir;
         runningOpts = opts;
         runningProfile = profile;
@@ -576,6 +585,7 @@ struct ServerPage {
             return;
         }
         setState(State::Loading);
+        startRamTimer();
         log(tr("srv.starting") + opts.world.stem().wstring() + (profile ? L" (" + profile->name + L")" : std::wstring()) + tr("srv.minimized"));
 
         if (cfg.autosaveMinutes > 0) {
@@ -588,8 +598,25 @@ struct ServerPage {
         }
     }
 
+    // RAM del servidor (y submundos) cada 3 s junto al contador de jugadores.
+    void startRamTimer() {
+        if (!ramTimer) {
+            ramTimer = queue.CreateTimer();
+            ramTimer.Interval(std::chrono::seconds(3));
+            ramTimer.Tick([this](auto&&, auto&&) {
+                uint64_t b = server.memoryBytes();
+                ramText = b ? tr("mem.ram") + formatMemory(b) : L"";
+                updatePlayers();
+            });
+        }
+        ramTimer.Start();
+    }
+
     void serverExited() {
         if (autosaveTimer) autosaveTimer.Stop();
+        if (ramTimer) ramTimer.Stop();
+        ramText.clear();
+        if (sawOutOfMemory) log(tr("mem.oomhint"));
         server.cleanup();
         players.clear();
         updatePlayers();
@@ -714,6 +741,7 @@ struct ServerPage {
         StackPanel p;
         p.Spacing(12);
         p.MinWidth(380);
+        p.Padding(ThicknessHelper::FromLengths(0, 0, 16, 0));  // que la barra de desplazamiento no tape el texto
 
         auto numberBox = [](const std::wstring& header, int value, int min, int max) {
             NumberBox n;
@@ -756,6 +784,49 @@ struct ServerPage {
         for (UIElement e : std::initializer_list<UIElement>{cLobby, nPort, nPlayers, tPass, tPrio, nAutosave, nBackups, tPath})
             p.Children().Append(e);
 
+        // Memoria: por perfil (tu tModLoader o cada instancia/servidor de instancia).
+        std::optional<fs::path> memDir = profile ? std::optional<fs::path>(hostSaveDir(*profile)) : std::nullopt;
+        MemorySettings mem = loadMemorySettings(memDir);
+        TextBlock memTitle;
+        memTitle.Text(trf("mem.title", {profile ? profile->name : tr("srv.myprofile")}));
+        memTitle.FontWeight(winrt::Microsoft::UI::Text::FontWeights::SemiBold());
+        memTitle.Margin(ThicknessHelper::FromLengths(0, 8, 0, 0));
+        TextBlock memInfo;
+        memInfo.Text(tr("mem.info"));
+        memInfo.Opacity(0.7);
+        memInfo.TextWrapping(TextWrapping::Wrap);
+        const int limits[] = {0, 4, 6, 8, 12, 16};
+        ComboBox cLimit;
+        cLimit.Header(box_value(tr("mem.limit")));
+        cLimit.HorizontalAlignment(HorizontalAlignment::Stretch);
+        cLimit.SelectedIndex(0);
+        for (int i = 0; i < 6; i++) {
+            cLimit.Items().Append(box_value(limits[i] ? std::to_wstring(limits[i]) + L" GB" : tr("mem.nolimit")));
+            if (mem.limitGB == limits[i]) cLimit.SelectedIndex(i);
+        }
+        const wchar_t* modes[] = {L"normal", L"performance", L"saving"};
+        const char* modeKeys[] = {"mem.mode.normal", "mem.mode.performance", "mem.mode.saving"};
+        ComboBox cMode;
+        cMode.Header(box_value(tr("mem.mode")));
+        cMode.HorizontalAlignment(HorizontalAlignment::Stretch);
+        cMode.SelectedIndex(0);
+        for (int i = 0; i < 3; i++) {
+            cMode.Items().Append(box_value(tr(modeKeys[i])));
+            if (mem.mode == modes[i]) cMode.SelectedIndex(i);
+        }
+        TextBlock memWarn;
+        memWarn.Text(tr("mem.lowwarn"));
+        memWarn.TextWrapping(TextWrapping::Wrap);
+        if (auto br = resource<Media::Brush>(L"SystemFillColorCautionBrush")) memWarn.Foreground(br);
+        auto updWarn = [cLimit, memWarn, limits](auto&&...) {
+            int i = cLimit.SelectedIndex();
+            memWarn.Visibility(i > 0 && limits[i] < 6 ? Visibility::Visible : Visibility::Collapsed);
+        };
+        updWarn();
+        cLimit.SelectionChanged(updWarn);
+        for (UIElement e : std::initializer_list<UIElement>{memTitle, memInfo, cLimit, memWarn, cMode})
+            p.Children().Append(e);
+
         ScrollViewer sv;
         sv.Content(p);
 
@@ -792,7 +863,12 @@ struct ServerPage {
             c.highPriority = mine.highPriority;
             c.tmlPath = mine.tmlPath;
         });
+        MemorySettings newMem;
+        newMem.limitGB = cLimit.SelectedIndex() >= 0 ? limits[cLimit.SelectedIndex()] : 0;
+        newMem.mode = cMode.SelectedIndex() >= 0 ? modes[cMode.SelectedIndex()] : L"normal";
+        saveMemorySettings(memDir, newMem);
         log(tr("cfg.saved"));
+        if (active()) log(tr("mem.nextstart"));
         setState(state);
     }
 

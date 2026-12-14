@@ -1,6 +1,7 @@
 #include "corepch.h"
 #include "Strings.h"
 #include "Launch.h"
+#include "Memory.h"
 
 std::wstring clientCommandLine(const Config& cfg, const Instance& inst) {
     fs::path dotnet = fs::path(cfg.tmlPath) / L"dotnet" / L"dotnet.exe";
@@ -22,7 +23,10 @@ bool launchClient(const Config& cfg, const Instance& inst, std::wstring* error) 
     si.dwFlags = STARTF_USESHOWWINDOW;
     si.wShowWindow = SW_HIDE;  // la consola de dotnet; la ventana del juego se abre aparte
     PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
+    auto vars = memoryEnvVars(loadMemorySettings(inst.dir));
+    std::wstring envBlock = vars.empty() ? std::wstring() : makeEnvironmentBlock(currentEnvironment(), vars);
+    DWORD flags = CREATE_NO_WINDOW | (envBlock.empty() ? 0 : CREATE_UNICODE_ENVIRONMENT);
+    if (!CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, flags, envBlock.empty() ? nullptr : envBlock.data(),
                         cfg.tmlPath.c_str(), &si, &pi)) {
         if (error) *error = tr("lg.openfail") + std::to_wstring(GetLastError()) + L").";
         return false;

@@ -479,4 +479,17 @@ static const StringDef kStrings[] = {
     {"mods.nothingtoupdate", L"No hay mods sueltos con ID del Workshop para actualizar. Los mods a los que estás suscrito los actualiza Steam solo.", L"There are no loose mods with a Workshop ID to update. Mods you subscribe to are updated by Steam itself.", L"更新できるワークショップIDつきの個別Modはありません。購読中のModはSteamが自動で更新します。"},
     {"mods.updateallresult", L"Actualizados: {0}. Ya al día: {1}. Con error: {2}.", L"Updated: {0}. Already up to date: {1}. Failed: {2}.", L"更新: {0}。最新: {1}。失敗: {2}。"},
     {"mods.updatefailedlist", L"No se pudieron actualizar: ", L"Could not update: ", L"更新できなかったMod: "},
+    // memoria
+    {"mem.ram", L"RAM: ", L"RAM: ", L"RAM: "},
+    {"mem.title", L"Memoria ({0})", L"Memory ({0})", L"メモリ ({0})"},
+    {"mem.info", L"tModLoader toma la RAM que necesita: no se le puede dar más para que vaya más rápido. Aquí puedes ponerle un tope y elegir cómo limpia la memoria.", L"tModLoader takes the RAM it needs: giving it more will not make it faster. Here you can cap it and choose how it cleans up memory.", L"tModLoaderは必要なRAMを自動で使います。増やしても速くはなりません。ここでは上限とメモリの整理方法を選べます。"},
+    {"mem.limit", L"Límite de RAM", L"RAM limit", L"RAMの上限"},
+    {"mem.nolimit", L"Sin límite (recomendado)", L"No limit (recommended)", L"上限なし (推奨)"},
+    {"mem.lowwarn", L"Con mods pesados (Calamity, Infernum...) menos de 6 GB puede hacer que el servidor se cierre por falta de memoria.", L"With heavy mods (Calamity, Infernum...) less than 6 GB may make the server close for lack of memory.", L"重いMod (Calamity、Infernumなど) では6GB未満だとメモリ不足でサーバーが終了することがあります。"},
+    {"mem.mode", L"Modo de memoria", L"Memory mode", L"メモリモード"},
+    {"mem.mode.normal", L"Normal", L"Normal", L"標準"},
+    {"mem.mode.performance", L"Rendimiento (menos tirones, algo más de RAM)", L"Performance (fewer stutters, a bit more RAM)", L"パフォーマンス (カクつきが少なく、RAMはやや多め)"},
+    {"mem.mode.saving", L"Ahorro (menos RAM)", L"Saving (less RAM)", L"節約 (RAM少なめ)"},
+    {"mem.nextstart", L"Los cambios de memoria se aplican la próxima vez que inicies el servidor.", L"Memory changes apply the next time you start the server.", L"メモリの変更は次にサーバーを起動したときに適用されます。"},
+    {"mem.oomhint", L"El servidor se quedó sin memoria. Sube el límite de RAM (o ponlo en \"Sin límite\") en la configuración del servidor.", L"The server ran out of memory. Raise the RAM limit (or set it to \"No limit\") in the server settings.", L"サーバーのメモリが不足しました。サーバー設定でRAMの上限を上げる (または「上限なし」にする) してください。"},
 };

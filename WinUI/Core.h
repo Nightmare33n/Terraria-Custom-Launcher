@@ -29,6 +29,8 @@ struct Config {
     bool ddnsEnabled = false;
     std::wstring ddnsDomain;       // subdominio de duckdns.org
     std::wstring ddnsTokenStored;  // token cifrado (DPAPI, base64)
+    int ramLimitGB = 0;                 // tu tModLoader: 0 = sin limite
+    std::wstring ramMode = L"normal";   // normal | performance | saving
 };
 
 Config loadConfig();
@@ -81,6 +83,7 @@ struct ServerOptions {
     std::wstring worldName;
     int worldSize = 2;                 // 1 pequeno, 2 mediano, 3 grande
     int difficulty = 0;                // 0 clasico, 1 experto, 2 maestro, 3 viaje
+    std::vector<std::pair<std::wstring, std::wstring>> env;  // variables extra (memoria de .NET)
 };
 
 class Server {
@@ -101,6 +104,8 @@ public:
     // Procesos del servidor que siguen vivos (p. ej. submundos de SubworldLibrary).
     DWORD leftoverProcesses() const;
     DWORD pid() const { return pid_; }
+    // RAM privada del servidor y sus submundos (0 si no esta corriendo).
+    uint64_t memoryBytes() const;
     bool send(const std::wstring& command);  // bloquea ~100 ms: llamar fuera del hilo de la interfaz
     bool waitExit(DWORD ms);
     void kill();

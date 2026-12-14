@@ -3,6 +3,7 @@
 #include "Strings.h"
 #include "Core.h"
 #include "SteamLocate.h"
+#include "Memory.h"
 
 #include <algorithm>
 #include <chrono>
@@ -122,6 +123,8 @@ std::string serializeConfig(const Config& c) {
     line("ddns_activo", c.ddnsEnabled ? L"1" : L"0");
     line("ddns_dominio", c.ddnsDomain);
     line("ddns_token", c.ddnsTokenStored);  // cifrado con DPAPI
+    line("ram_limite_gb", std::to_wstring(c.ramLimitGB));
+    line("ram_modo", c.ramMode);
     return s;
 }
 
@@ -166,6 +169,8 @@ Config parseConfig(const std::string& text) {
         else if (k == "ddns_activo") c.ddnsEnabled = v == L"1";
         else if (k == "ddns_dominio") c.ddnsDomain = v;
         else if (k == "ddns_token") c.ddnsTokenStored = v;
+        else if (k == "ram_limite_gb") c.ramLimitGB = std::max(0, num(0));
+        else if (k == "ram_modo") c.ramMode = v;
     }
     if (c.theme != L"light" && c.theme != L"dark" && c.theme != L"oled") c.theme = L"system";
     if (c.language != L"es" && c.language != L"en" && c.language != L"ja") c.language.clear();
@@ -549,8 +554,11 @@ bool Server::start(const Config& cfg, const ServerOptions& opts) {
     cmdBuf.push_back(L'\0');
     launchTime_ = fs::file_time_type::clock::now();
     // Suspendido hasta meterlo en el Job, para que sus hijos (submundos de SubworldLibrary) tambien entren.
-    if (!CreateProcessW(nullptr, cmdBuf.data(), nullptr, nullptr, FALSE, CREATE_NEW_CONSOLE | CREATE_SUSPENDED,
-                        nullptr, cfg.tmlPath.c_str(), &si, &pi)) {
+    // Ajustes de memoria (.NET): entorno propio solo si hay algo que cambiar.
+    std::wstring envBlock = opts.env.empty() ? std::wstring() : makeEnvironmentBlock(currentEnvironment(), opts.env);
+    DWORD flags = CREATE_NEW_CONSOLE | CREATE_SUSPENDED | (envBlock.empty() ? 0 : CREATE_UNICODE_ENVIRONMENT);
+    if (!CreateProcessW(nullptr, cmdBuf.data(), nullptr, nullptr, FALSE, flags,
+                        envBlock.empty() ? nullptr : envBlock.data(), cfg.tmlPath.c_str(), &si, &pi)) {
         logInfo(tr("lg.startfail") + std::to_wstring(GetLastError()) + L").");
         return false;
     }
@@ -584,6 +592,11 @@ bool Server::send(const std::wstring& command) {
 bool Server::waitExit(DWORD ms) {
     if (!process_) return true;
     return WaitForSingleObject(process_, ms) == WAIT_OBJECT_0;
+}
+
+uint64_t Server::memoryBytes() const {
+    if (!process_) return 0;
+    return inJob_ ? jobPrivateBytes(job_) : processPrivateBytes(pid_);
 }
 
 DWORD Server::leftoverProcesses() const {

@@ -16,6 +16,7 @@
 #include "Strings.h"
 #include "ConsoleMirror.h"
 #include "Updater.h"
+#include "Memory.h"
 #include "SteamLocate.h"
 #include <thread>
 #include "Xnb.h"
@@ -2126,4 +2127,89 @@ TEST(mods_update_apply) {
     CHECK(readTmodHeader(mods / L"D.tmod")->version == L"1.5", L"D actualizado");
     auto on = readEnabledJson(mods / L"enabled.json");
     CHECK(on.size() == 1 && on[0] == L"A", L"D sigue desactivado y A activado");
+}
+
+// ---------------------------------------------------------------- Memoria (RAM de tModLoader)
+
+TEST(mem_env_vars) {
+    CHECK(memoryEnvVars({}).empty(), L"normal y sin limite: nada");
+    auto six = memoryEnvVars({6, L"normal"});
+    CHECK(six.size() == 1 && six[0].first == L"DOTNET_GCHeapHardLimit" && six[0].second == L"0x180000000",
+          six.empty() ? L"vacio" : six[0].second);
+    auto perf = memoryEnvVars({0, L"performance"});
+    CHECK(perf.size() == 2 && perf[0] == std::make_pair(std::wstring(L"DOTNET_gcServer"), std::wstring(L"1")) &&
+              perf[1] == std::make_pair(std::wstring(L"DOTNET_gcConcurrent"), std::wstring(L"1")),
+          std::to_wstring(perf.size()));
+    auto save = memoryEnvVars({8, L"saving"});
+    CHECK(save.size() == 2 && save[0].second == L"0x200000000" && save[1].first == L"DOTNET_GCConserveMemory" &&
+              save[1].second == L"7",
+          std::to_wstring(save.size()));
+    CHECK(memoryEnvVars({-3, L"raro"}).empty(), L"valores invalidos = normal");
+}
+
+TEST(mem_env_block) {
+    std::wstring b = makeEnvironmentBlock({L"TEMP=t", L"Path=C:\\x", L"DOTNET_gcServer=0", L"=C:=C:\\"},
+                                          {{L"DOTNET_gcServer", L"1"}, {L"DOTNET_GCHeapHardLimit", L"0x1"}});
+    // Entradas separadas por \0, ordenadas sin distinguir mayusculas, y terminado en \0\0.
+    std::vector<std::wstring> parts;
+    for (size_t i = 0; i < b.size();) {
+        size_t z = b.find(L'\0', i);
+        if (z == std::wstring::npos || z == i) break;
+        parts.push_back(b.substr(i, z - i));
+        i = z + 1;
+    }
+    CHECK(b.size() >= 2 && b[b.size() - 1] == L'\0' && b[b.size() - 2] == L'\0', L"doble nulo al final");
+    std::vector<std::wstring> want = {L"=C:=C:\\", L"DOTNET_GCHeapHardLimit=0x1", L"DOTNET_gcServer=1", L"Path=C:\\x", L"TEMP=t"};
+    CHECK(parts == want, parts.empty() ? L"vacio" : parts[0] + L" ... (" + std::to_wstring(parts.size()) + L")");
+    CHECK(!currentEnvironment().empty(), L"entorno actual");
+}
+
+TEST(mem_settings_ini) {
+    MemorySettings s{12, L"performance"};
+    auto back = parseMemorySettings(serializeMemorySettings(s));
+    CHECK(back.limitGB == 12 && back.mode == L"performance", std::to_wstring(back.limitGB) + L" " + back.mode);
+    auto junk = parseMemorySettings("ram_limite_gb=abc\nram_modo=turbo\n");
+    CHECK(junk.limitGB == 0 && junk.mode == L"normal", L"basura = por defecto");
+    // Instancia (carpeta temporal): se guarda en su launcher.ini.
+    fs::path dir = selfTestTempDir(L"mem-inst");
+    CHECK(saveMemorySettings(dir, {6, L"saving"}), L"guardar");
+    auto l = loadMemorySettings(dir);
+    CHECK(l.limitGB == 6 && l.mode == L"saving" && fs::exists(dir / L"launcher.ini"), L"leer");
+    CHECK(loadMemorySettings(dir / L"no-existe").limitGB == 0, L"sin archivo = por defecto");
+    // Tu tModLoader: en servidor.ini (solo se prueba el formato, sin tocar el archivo real).
+    Config c;
+    c.ramLimitGB = 8;
+    c.ramMode = L"saving";
+    Config back2 = parseConfig(serializeConfig(c));
+    CHECK(back2.ramLimitGB == 8 && back2.ramMode == L"saving", L"servidor.ini");
+}
+
+TEST(mem_oom_and_usage) {
+    CHECK(looksLikeOutOfMemory(L"Unhandled exception. System.OutOfMemoryException: Insufficient memory"), L"OOM");
+    CHECK(looksLikeOutOfMemory(L"GC heap hard limit exceeded"), L"limite");
+    CHECK(!looksLikeOutOfMemory(L"Server started"), L"normal");
+    CHECK(processPrivateBytes(GetCurrentProcessId()) > (1u << 20), L"memoria propia");
+    CHECK(formatMemory(3435973837ull) == L"3.2 GB", formatMemory(3435973837ull));
+    CHECK(formatMemory(850ull << 20) == L"850 MB", formatMemory(850ull << 20));
+}
+
+// Un proceso real recibe las variables (asi arranca el servidor con sus ajustes de memoria).
+TEST(mem_env_reaches_child) {
+    fs::path out = selfTestTempDir(L"mem-child") / L"env.txt";
+    std::wstring block = makeEnvironmentBlock(currentEnvironment(), memoryEnvVars({6, L"performance"}));
+    std::wstring cmd = L"cmd.exe /c echo [%DOTNET_GCHeapHardLimit%][%DOTNET_gcServer%] > \"" + out.wstring() + L"\"";
+    std::vector<wchar_t> buf(cmd.begin(), cmd.end());
+    buf.push_back(L'\0');
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    bool ok = CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+                             block.data(), nullptr, &si, &pi);
+    CHECK(ok, L"CreateProcess " + std::to_wstring(GetLastError()));
+    if (!ok) return;
+    WaitForSingleObject(pi.hProcess, 10000);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    std::string got = readFile(out);
+    CHECK(got.rfind("[0x180000000][1]", 0) == 0, std::wstring(got.begin(), got.end()));
 }
