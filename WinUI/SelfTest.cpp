@@ -109,11 +109,11 @@ TEST(tmod_header_workshop) {
 }
 
 TEST(tmod_header_local) {
-    auto info = readTmodHeader(mainModsDir() / L"SkippysWaves.tmod");
+    auto info = readTmodHeader(mainModsDir() / L"ColoredDamageTypes.tmod");
     CHECK(info.has_value(), L"no se leyo la cabecera");
     if (!info) return;
-    CHECK(info->name == L"SkippysWaves", info->name);
-    CHECK(info->version == L"1.0.5", info->version);
+    CHECK(info->name == L"ColoredDamageTypes", info->name);
+    CHECK(info->version == L"1.8.5", info->version);
 }
 
 TEST(tmod_header_invalid) {
