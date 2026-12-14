@@ -25,7 +25,7 @@ $dist = "$root\releases\$version"
 if (Test-Path $dist) { Remove-Item -LiteralPath $dist -Recurse -Force }
 New-Item -ItemType Directory -Path "$dist\$name" | Out-Null
 Copy-Item -Path "$root\WinUI\bin\*" -Destination "$dist\$name" -Recurse -Force
-Get-ChildItem -LiteralPath "$dist\$name" -Include 'servidor.ini','*.log','*.pdb' -Recurse | Remove-Item -Force
+Get-ChildItem -LiteralPath "$dist\$name" -Recurse -File | Where-Object { $_.Name -eq 'servidor.ini' -or $_.Extension -in '.log','.pdb' } | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force }
 $zip = "$dist\$name.zip"
 Compress-Archive -Path "$dist\$name\*" -DestinationPath $zip
 $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLower()
