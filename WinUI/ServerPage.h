@@ -16,6 +16,7 @@
 #include "Strings.h"
 #include "Core.h"
 #include "Instances.h"
+#include "SharePanel.h"
 #include "Sharing.h"
 #include "UiHelpers.h"
 
@@ -44,6 +45,7 @@ struct ServerPage {
     Button btnRestart{nullptr};              // activo solo con el servidor listo
     std::optional<ServerOptions> runningOpts;  // con que se arranco (para Reiniciar)
     std::optional<Instance> runningProfile;
+    SharePanel sharePanel;
 
     std::vector<fs::path> worlds;
     Config cfg;
@@ -248,7 +250,7 @@ struct ServerPage {
         Grid g;
         g.RowSpacing(16);
         for (auto len : {GridLengthHelper::Auto(), GridLengthHelper::Auto(),
-                         GridLengthHelper::FromValueAndType(1, GridUnitType::Star)}) {
+                         GridLengthHelper::Auto(), GridLengthHelper::FromValueAndType(1, GridUnitType::Star)}) {
             RowDefinition r;
             r.Height(len);
             g.RowDefinitions().Append(r);
@@ -389,8 +391,12 @@ struct ServerPage {
         Grid::SetRow(prompt, 2);
         con.Children().Append(prompt);
 
+        auto share = sharePanel.build(queue);
+        Grid::SetRow(share.as<FrameworkElement>(), 2);
+        g.Children().Append(share);
+
         auto conCard = card(con);
-        Grid::SetRow(conCard, 2);
+        Grid::SetRow(conCard, 3);
         g.Children().Append(conCard);
 
         runningOnly = {bSave, bBackup, bPlayers, bDay, bNight, bConsole, bStop, txtSay, bSay,
@@ -406,6 +412,7 @@ struct ServerPage {
         for (auto& c : stoppedOnly) c.IsEnabled(stopped);
         for (auto& c : runningOnly) c.IsEnabled(s == State::Ready || s == State::Loading);
         if (btnRestart) btnRestart.IsEnabled(s == State::Ready);
+        sharePanel.render();  // el puerto o el DNS pueden haber cambiado
         std::wstring where = tr("srv.port") + std::to_wstring(cfg.port);
         switch (s) {
             case State::Stopped:

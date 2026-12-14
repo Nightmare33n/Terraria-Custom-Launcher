@@ -337,7 +337,6 @@ static const StringDef kStrings[] = {
     {"share.loading", L"…", L"…", L"…"},
     {"share.nolocal", L"Sin red", L"No network", L"ネットワークなし"},
     {"share.noip", L"No se pudo obtener", L"Could not get it", L"取得できませんでした"},
-    {"share.notset", L"No configurado (Ajustes)", L"Not set up (Settings)", L"未設定 (設定)"},
     {"share.join", L"Únete a mi servidor: {0}", L"Join my server: {0}", L"私のサーバーに参加してね: {0}"},
     {"share.steamjoin", L"También puedes entrar desde mi perfil de Steam (Unirse a la partida), sin puerto.", L"You can also join from my Steam profile (Join Game), no port needed.", L"Steamのプロフィール (ゲームに参加) からも参加できます。ポートは不要です。"},
 };
