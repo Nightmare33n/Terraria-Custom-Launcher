@@ -60,6 +60,7 @@ struct ModsPage {
     std::wstring tml;
     fs::path refWorkshop;
     bool exploreLoaded = false;
+    double restoreOffset = -1;
 
     void ui(std::function<void()> fn) {
         queue.TryEnqueue([fn]() { fn(); });
@@ -195,8 +196,11 @@ struct ModsPage {
         c0.Width(GridLengthHelper::FromValueAndType(1, GridUnitType::Star));
         ColumnDefinition c1;
         c1.Width(GridLengthHelper::Auto());
+        ColumnDefinition c2;
+        c2.Width(GridLengthHelper::Auto());
         head.ColumnDefinitions().Append(c0);
         head.ColumnDefinitions().Append(c1);
+        head.ColumnDefinitions().Append(c2);
         installedSummary = TextBlock();
         installedSummary.Opacity(0.8);
         installedSummary.VerticalAlignment(VerticalAlignment::Center);
@@ -206,8 +210,12 @@ struct ModsPage {
         filterBox.PlaceholderText(tr("mods.filter"));
         filterBox.Width(240);
         filterBox.TextChanged([this](IInspectable const&, TextChangedEventArgs const&) { showInstalled(); });
-        Grid::SetColumn(filterBox, 1);
+        Grid::SetColumn(filterBox, 2);
         head.Children().Append(filterBox);
+        auto bUpdateAll = makeButton(L"\uE895", tr("mods.updateall"), [this] { updateAll(); });
+        baseActions.push_back(bUpdateAll);
+        Grid::SetColumn(bUpdateAll, 1);
+        head.Children().Append(bUpdateAll);
         g.Children().Append(head);
 
         installedList = ListView();
@@ -471,9 +479,23 @@ struct ModsPage {
         reloadInstalled();
     }
 
-    void reloadInstalled() {
+    // La ListView tiene su ScrollViewer dentro de la plantilla.
+    static ScrollViewer findScrollViewer(DependencyObject const& root) {
+        if (!root) return nullptr;
+        if (auto sv = root.try_as<ScrollViewer>()) return sv;
+        int n = Media::VisualTreeHelper::GetChildrenCount(root);
+        for (int i = 0; i < n; i++)
+            if (auto sv = findScrollViewer(Media::VisualTreeHelper::GetChild(root, i))) return sv;
+        return nullptr;
+    }
+
+    // keepScroll: despues de instalar/actualizar se vuelve a la misma altura de la lista.
+    void reloadInstalled(bool keepScroll = false) {
         auto p = current();
         if (!p) return;
+        restoreOffset = -1;
+        if (keepScroll)
+            if (auto sv = findScrollViewer(installedList)) restoreOffset = sv.VerticalOffset();
         uint64_t gen = ++listGeneration;
         installedList.Items().Clear();
         installedSummary.Text(tr("mods.loading"));
@@ -495,6 +517,7 @@ struct ModsPage {
                     }
                     showInstalled();
                     refreshResultCards();
+                    restoreScroll();
                 });
             },
             [this, gen](const std::wstring& e) {
@@ -511,6 +534,17 @@ struct ModsPage {
         for (auto& m : mods) on += m.enabled;
         installedSummary.Text(trf("mods.summary", {std::to_wstring(mods.size()), std::to_wstring(on)}) +
                               (p ? L"  -  " + p->modsDir.wstring() : L""));
+    }
+
+    void restoreScroll() {
+        double off = restoreOffset;
+        restoreOffset = -1;
+        if (off <= 0) return;
+        // Despues de que la lista se acomode (si no, no hay altura a la que volver).
+        queue.TryEnqueue(Dispatching::DispatcherQueuePriority::Low, [this, off] {
+            installedList.UpdateLayout();
+            if (auto sv = findScrollViewer(installedList)) sv.ChangeView(nullptr, off, nullptr, true);
+        });
     }
 
     void showInstalled() {
@@ -556,7 +590,7 @@ struct ModsPage {
     ListViewItem modRow(const InstalledMod& m, Border& icon) {
         Grid row;
         row.ColumnSpacing(12);
-        row.Padding(ThicknessHelper::FromLengths(0, 6, 0, 6));
+        row.Padding(ThicknessHelper::FromLengths(0, 6, 20, 6));  // 20: que la barra de desplazamiento no tape el interruptor
         for (auto w : {GridLengthHelper::FromPixels(48), GridLengthHelper::FromValueAndType(1, GridUnitType::Star),
                        GridLengthHelper::Auto()}) {
             ColumnDefinition c;
@@ -702,7 +736,7 @@ struct ModsPage {
                                                : trf("mods.installedok", {r->name, r->version, profileName});
         if (!r->backupDir.empty()) msg += trf("mods.backupnote", {r->backupDir.wstring()});
         showStatus(InfoBarSeverity::Success, tr("mods.installed"), msg);
-        reloadInstalled();
+        reloadInstalled(true);
     }
 
     void installItem(const WorkshopItem& it) {
@@ -741,13 +775,69 @@ struct ModsPage {
         ModProfile prof = *p;
         fs::path file = m.newerFile;
         std::wstring id = m.workshopId;
+        bool wasEnabled = m.enabled;
+        std::wstring name = m.name;
         runInBackground(
-            [this, prof, file, id] {
+            [this, prof, file, id, wasEnabled, name] {
                 std::wstring err;
                 auto r = installTmodIntoProfile(file, prof, &err);
+                // Instalar lo activa: si estaba desactivado, se deja como estaba.
+                if (r && !wasEnabled) setModEnabled(prof.modsDir / L"enabled.json", name, false);
                 ui([this, r, err, id, prof] { finishInstall(r, err, id, prof.name); });
             },
             bgError());
+    }
+
+    // Todas las copias sueltas del perfil con id del Workshop: se bajan juntas y se instala lo mas nuevo.
+    void updateAll() {
+        auto p = current();
+        if (!p || busy) return;
+        std::wstring why = blockedReason(*p);
+        if (!why.empty()) {
+            showStatus(InfoBarSeverity::Warning, tr("mods.cantchange"), why);
+            return;
+        }
+        std::map<std::wstring, std::wstring> nameToId;
+        for (auto& [id, e] : knownIds) nameToId.emplace(e.name, id);
+        ModProfile prof = *p;
+        std::vector<InstalledMod> list = mods;
+        std::wstring v = tml;
+        setBusy(true, true);
+        showStatus(InfoBarSeverity::Informational, trf("mods.updatingall", {prof.name}), tr("mp.starting"));
+        auto cb = progressCallback();
+        runInBackground(
+            [this, prof, list, v, cb, nameToId]() mutable {
+                // Ids de lo que ya bajo SteamCMD (packs importados) y del cache.
+                for (auto& [id, e] : workshopCacheFromFolder(steamCmdDir() / L"steamapps" / L"workshop" / L"content" / L"1281930", v))
+                    nameToId.emplace(e.name, id);
+                for (auto& [id, e] : loadWorkshopCache(workshopCachePath())) nameToId.emplace(e.name, id);
+                auto plan = planProfileUpdate(list, nameToId);
+                if (plan.empty()) {
+                    ui([this] {
+                        setBusy(false);
+                        showStatus(InfoBarSeverity::Informational, tr("mods.updateall"), tr("mods.nothingtoupdate"));
+                    });
+                    return;
+                }
+                auto r = updateProfileFromWorkshop(prof, plan, v, cb);
+                ui([this, r] {
+                    setBusy(false);
+                    std::wstring msg = trf("mods.updateallresult", {std::to_wstring(r.updated.size()),
+                                                                    std::to_wstring(r.upToDate.size()),
+                                                                    std::to_wstring(r.failed.size())});
+                    if (!r.updated.empty()) msg += L"\n" + joinNames(r.updated);
+                    if (!r.failed.empty()) msg += L"\n" + tr("mods.updatefailedlist") + joinNames(r.failed);
+                    showStatus(r.failed.empty() ? InfoBarSeverity::Success : InfoBarSeverity::Warning, tr("mods.updateall"), msg);
+                    reloadInstalled(true);
+                });
+            },
+            bgError());
+    }
+
+    static std::wstring joinNames(const std::vector<std::wstring>& v) {
+        std::wstring s;
+        for (size_t i = 0; i < v.size(); i++) s += (i ? L", " : L"") + v[i];
+        return s;
     }
 
     // ------------------------------------------------------------ explorar

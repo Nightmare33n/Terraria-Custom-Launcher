@@ -445,13 +445,7 @@ struct ServerPage {
         }
     }
 
-    static std::wstring worldTags(const WorldInfo& w) {
-        const char* size = w.width >= 8400 ? "world.size.large" : w.width >= 6400 ? "world.size.medium" : "world.size.small";
-        std::wstring t = tr(size) + L" · " + tr(("world.mode." + std::to_string(w.gameMode)).c_str()) + L" · " +
-                         tr(w.crimson ? "world.crimson" : "world.corruption");
-        if (w.hardMode) t += L" · " + tr("world.hardmode");
-        return t;
-    }
+    static std::wstring worldTags(const WorldInfo& w) { return worldTagsText(w); }
 
     void refreshWorlds() {
         worlds = listWorldsIn(profileWorldsDir());

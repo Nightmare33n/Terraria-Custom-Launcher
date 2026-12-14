@@ -31,6 +31,65 @@ fs::path steamWorkshopDir(const Config& cfg) {
     return withoutTrailingSlash(cfg.tmlPath).parent_path().parent_path() / L"workshop" / L"content" / L"1281930";
 }
 
+std::vector<ProfileUpdateItem> planProfileUpdate(const std::vector<InstalledMod>& mods,
+                                                 const std::map<std::wstring, std::wstring>& nameToId) {
+    std::vector<ProfileUpdateItem> plan;
+    for (auto& m : mods) {
+        if (m.source != ModSource::Local) continue;  // las del Workshop de Steam las actualiza Steam
+        std::wstring id = m.workshopId;
+        if (id.empty()) {
+            auto it = nameToId.find(m.name);
+            if (it != nameToId.end()) id = it->second;
+        }
+        if (id.empty()) continue;  // sin id no se sabe de donde bajarlo
+        plan.push_back({m.name, id, m.localVersion.empty() ? m.version : m.localVersion, m.enabled});
+    }
+    return plan;
+}
+
+ProfileUpdateResult applyWorkshopUpdates(const ModProfile& p, const std::vector<ProfileUpdateItem>& plan,
+                                         const std::map<std::wstring, fs::path>& downloaded,
+                                         const std::wstring& tmlVersion) {
+    ProfileUpdateResult res;
+    for (auto& item : plan) {
+        auto dir = downloaded.find(item.id);
+        auto file = dir == downloaded.end() ? std::nullopt : pickWorkshopFile(dir->second, tmlVersion);
+        auto info = file ? readTmodHeader(*file) : std::nullopt;
+        if (!info || info->name != item.name) {
+            res.failed.push_back(item.name);
+            continue;
+        }
+        if (compareVersions(info->version, item.version) <= 0) {
+            res.upToDate.push_back(item.name);
+            continue;
+        }
+        std::wstring err;
+        auto r = installTmodIntoProfile(*file, p, &err);
+        if (!r) {
+            res.failed.push_back(item.name + L" (" + err + L")");
+            continue;
+        }
+        // Instalar lo activa: si estaba desactivado, se deja como estaba.
+        if (!item.enabled) setModEnabled(p.modsDir / L"enabled.json", item.name, false);
+        res.updated.push_back(item.name + L" " + item.version + L" -> " + info->version);
+    }
+    return res;
+}
+
+ProfileUpdateResult updateProfileFromWorkshop(const ModProfile& p, const std::vector<ProfileUpdateItem>& plan,
+                                              const std::wstring& tmlVersion, Progress progress) {
+    std::vector<std::wstring> ids;
+    for (auto& i : plan) ids.push_back(i.id);
+    std::wstring err;
+    if (!ensureSteamCmd(progress, &err)) {
+        ProfileUpdateResult r;
+        for (auto& i : plan) r.failed.push_back(i.name);
+        return r;
+    }
+    auto dl = downloadWorkshopItems(ids, progress);
+    return applyWorkshopUpdates(p, plan, dl.ok, tmlVersion);
+}
+
 std::vector<ModProfile> defaultModProfiles(const Config& cfg) {
     std::vector<ModProfile> list;
     list.push_back({tr("mods.profile.main"), worldsDir().parent_path() / L"Mods", steamWorkshopDir(cfg), std::nullopt});

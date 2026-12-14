@@ -74,6 +74,31 @@ fs::path modsBackupDir(const ModProfile& p);
 // Se niega si tModLoader esta usando el perfil.
 std::optional<ModInstallResult> installTmodIntoProfile(const fs::path& tmod, const ModProfile& p, std::wstring* error);
 
+// ---------------------------------------------------------------- actualizar todo
+
+// Un mod suelto del perfil que se puede actualizar desde el Workshop.
+struct ProfileUpdateItem {
+    std::wstring name;     // nombre interno
+    std::wstring id;       // id del Workshop
+    std::wstring version;  // version instalada
+    bool enabled = false;  // se respeta: actualizar no activa ni desactiva
+};
+// Copias sueltas (no las del Workshop de Steam, que Steam ya actualiza) con id conocido.
+std::vector<ProfileUpdateItem> planProfileUpdate(const std::vector<InstalledMod>& mods,
+                                                 const std::map<std::wstring, std::wstring>& nameToId);
+struct ProfileUpdateResult {
+    std::vector<std::wstring> updated;   // "Nombre 1.0 -> 1.1"
+    std::vector<std::wstring> upToDate;  // ya tenian la ultima
+    std::vector<std::wstring> failed;    // no se pudo bajar o instalar
+};
+// Instala lo bajado (id -> carpeta del item) que sea mas nuevo que lo instalado.
+ProfileUpdateResult applyWorkshopUpdates(const ModProfile& p, const std::vector<ProfileUpdateItem>& plan,
+                                         const std::map<std::wstring, fs::path>& downloaded,
+                                         const std::wstring& tmlVersion);
+// Baja todo con SteamCMD en una sola tanda y aplica.
+ProfileUpdateResult updateProfileFromWorkshop(const ModProfile& p, const std::vector<ProfileUpdateItem>& plan,
+                                              const std::wstring& tmlVersion, Progress progress);
+
 // Cache de "id del Workshop -> nombre interno / version" de lo ya bajado.
 struct WorkshopCacheEntry {
     std::wstring name;

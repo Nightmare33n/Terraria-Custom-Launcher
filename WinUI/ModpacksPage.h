@@ -673,19 +673,56 @@ struct ModpacksPage {
             t.Opacity(0.7);
             p.Children().Append(t);
         }
+        // Igual que la lista de mundos del servidor: icono del juego, tamaño/dificultad y fecha.
+        std::vector<std::tuple<fs::path, Border, TextBlock, TextBlock>> pending;
         for (auto& w : worlds) {
-            StackPanel item;
+            Grid item;
+            item.ColumnSpacing(12);
+            ColumnDefinition c0;
+            c0.Width(GridLengthHelper::FromPixels(48));
+            ColumnDefinition c1;
+            c1.Width(GridLengthHelper::FromValueAndType(1, GridUnitType::Star));
+            item.ColumnDefinitions().Append(c0);
+            item.ColumnDefinitions().Append(c1);
+            Border icon;  // se llena al cargar
+            icon.Width(48);
+            icon.Height(48);
+            item.Children().Append(icon);
+            StackPanel texts;
+            texts.VerticalAlignment(VerticalAlignment::Center);
             TextBlock name;
             name.Text(w.stem().wstring());
             name.FontWeight(winrt::Microsoft::UI::Text::FontWeights::SemiBold());
+            TextBlock tags;
+            tags.FontSize(12);
+            tags.Opacity(0.85);
             TextBlock date;
             date.Text(trf("world.modified", {fileDate(w)}));
             date.FontSize(12);
             date.Opacity(0.7);
-            item.Children().Append(name);
-            item.Children().Append(date);
+            texts.Children().Append(name);
+            texts.Children().Append(tags);
+            texts.Children().Append(date);
+            Grid::SetColumn(texts, 1);
+            item.Children().Append(texts);
             p.Children().Append(item);
+            pending.emplace_back(w, icon, name, tags);
         }
+        runInBackground(
+            [this, pending] {
+                for (auto& [file, icon, name, tags] : pending) {
+                    auto info = readWorldInfo(file);
+                    if (!info) continue;
+                    auto png = cachedPng(L"world-" + worldIconName(*info), renderWorldIcon(*info, 2));
+                    WorldInfo wi = *info;
+                    ui([icon, name, tags, wi, png] {
+                        name.Text(wi.name);
+                        tags.Text(worldTagsText(wi));
+                        if (png) icon.Child(pngImage(*png, 44));
+                    });
+                }
+            },
+            nullptr);
         TextBlock note;
         note.Text(tr("cli.worldsshared"));
         note.Opacity(0.7);

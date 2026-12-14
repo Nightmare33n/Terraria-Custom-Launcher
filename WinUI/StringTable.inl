@@ -473,4 +473,10 @@ static const StringDef kStrings[] = {
     {"mods.side.client", L"Solo cliente", L"Client only", L"クライアントのみ"},
     {"mods.side.server", L"Solo servidor", L"Server only", L"サーバーのみ"},
     {"mods.side.nosync", L"Sin sincronizar", L"No sync", L"同期なし"},
+    // actualizar todo
+    {"mods.updateall", L"Actualizar todo", L"Update all", L"すべて更新"},
+    {"mods.updatingall", L"Actualizando todos los mods de {0}...", L"Updating every mod in {0}...", L"{0} のModをすべて更新中..."},
+    {"mods.nothingtoupdate", L"No hay mods sueltos con ID del Workshop para actualizar. Los mods a los que estás suscrito los actualiza Steam solo.", L"There are no loose mods with a Workshop ID to update. Mods you subscribe to are updated by Steam itself.", L"更新できるワークショップIDつきの個別Modはありません。購読中のModはSteamが自動で更新します。"},
+    {"mods.updateallresult", L"Actualizados: {0}. Ya al día: {1}. Con error: {2}.", L"Updated: {0}. Already up to date: {1}. Failed: {2}.", L"更新: {0}。最新: {1}。失敗: {2}。"},
+    {"mods.updatefailedlist", L"No se pudieron actualizar: ", L"Could not update: ", L"更新できなかったMod: "},
 };

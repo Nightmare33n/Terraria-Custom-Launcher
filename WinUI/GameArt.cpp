@@ -1,5 +1,6 @@
 #include "corepch.h"
 #include "GameArt.h"
+#include "Strings.h"
 
 #include <algorithm>
 #include <map>
@@ -143,4 +144,12 @@ std::optional<fs::path> cachedPng(const std::wstring& key, const std::optional<T
     if (fs::exists(file, ec)) return file;
     if (!tex || !savePng(*tex, file)) return std::nullopt;
     return file;
+}
+
+std::wstring worldTagsText(const WorldInfo& w) {
+    const char* size = w.width >= 8400 ? "world.size.large" : w.width >= 6400 ? "world.size.medium" : "world.size.small";
+    std::wstring t = tr(size) + L" \u00b7 " + tr(("world.mode." + std::to_string(w.gameMode)).c_str()) + L" \u00b7 " +
+                     tr(w.crimson ? "world.crimson" : "world.corruption");
+    if (w.hardMode) t += L" \u00b7 " + tr("world.hardmode");
+    return t;
 }

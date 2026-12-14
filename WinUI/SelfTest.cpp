@@ -2081,3 +2081,49 @@ TEST(mods_workshop_filters_path) {
     bad.only144 = false;
     CHECK(workshopBrowsePath(bad) == base + L"&browsesort=trend&days=7&section=readytouseitems", workshopBrowsePath(bad));
 }
+
+TEST(mods_update_plan) {
+    auto mk = [](const wchar_t* n, ModSource src, const wchar_t* id, const wchar_t* v, bool on) {
+        InstalledMod m;
+        m.name = n;
+        m.source = src;
+        m.workshopId = id;
+        m.version = v;
+        m.enabled = on;
+        return m;
+    };
+    std::vector<InstalledMod> mods = {mk(L"A", ModSource::Local, L"1", L"1.0", true),
+                                      mk(L"B", ModSource::Local, L"", L"2.0", false),
+                                      mk(L"C", ModSource::Workshop, L"3", L"1.0", true),
+                                      mk(L"D", ModSource::Local, L"", L"1.0", true)};
+    auto plan = planProfileUpdate(mods, {{L"B", L"2"}, {L"C", L"3"}});
+    CHECK(plan.size() == 2, std::to_wstring(plan.size()));
+    if (plan.size() == 2) {
+        CHECK(plan[0].name == L"A" && plan[0].id == L"1" && plan[0].enabled, L"A con su id");
+        CHECK(plan[1].name == L"B" && plan[1].id == L"2" && !plan[1].enabled && plan[1].version == L"2.0", L"B por el mapa");
+    }
+}
+
+// Todo en carpetas temporales.
+TEST(mods_update_apply) {
+    fs::path base = selfTestTempDir(L"mods_update");
+    fs::path mods = base / L"inst" / L"Mods";
+    fakeMod(mods / L"A.tmod", "A", "1.0");
+    fakeMod(mods / L"B.tmod", "B", "2.0");
+    fakeMod(mods / L"D.tmod", "D", "1.0");
+    writeFile(mods / L"enabled.json", "[\r\n  \"A\"\r\n]\r\n");
+    fakeMod(base / L"dl" / L"1" / L"2026.6" / L"A.tmod", "A", "1.1");
+    fakeMod(base / L"dl" / L"2" / L"2026.6" / L"B.tmod", "B", "2.0");
+    fakeMod(base / L"dl" / L"4" / L"2026.6" / L"D.tmod", "D", "1.5");
+    ModProfile p{L"Pack", mods, std::nullopt, base / L"inst"};
+    std::vector<ProfileUpdateItem> plan = {{L"A", L"1", L"1.0", true}, {L"B", L"2", L"2.0", false},
+                                           {L"C", L"3", L"1.0", false}, {L"D", L"4", L"1.0", false}};
+    std::map<std::wstring, fs::path> dl = {{L"1", base / L"dl" / L"1"}, {L"2", base / L"dl" / L"2"}, {L"4", base / L"dl" / L"4"}};
+    auto r = applyWorkshopUpdates(p, plan, dl, L"2026.10.3.1");
+    CHECK(r.updated.size() == 2 && r.upToDate.size() == 1 && r.failed.size() == 1,
+          std::to_wstring(r.updated.size()) + L"/" + std::to_wstring(r.upToDate.size()) + L"/" + std::to_wstring(r.failed.size()));
+    CHECK(readTmodHeader(mods / L"A.tmod")->version == L"1.1", L"A actualizado");
+    CHECK(readTmodHeader(mods / L"D.tmod")->version == L"1.5", L"D actualizado");
+    auto on = readEnabledJson(mods / L"enabled.json");
+    CHECK(on.size() == 1 && on[0] == L"A", L"D sigue desactivado y A activado");
+}
