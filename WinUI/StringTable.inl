@@ -321,4 +321,8 @@ static const StringDef kStrings[] = {
     {"ddns.checking", L"Actualizando...", L"Updating...", L"更新中..."},
     {"ddns.ok", L"{0} apunta a tu IP ({1}). Se revisa cada 5 minutos.", L"{0} points to your IP ({1}). Checked every 5 minutes.", L"{0} はあなたのIP ({1}) を指しています。5分ごとに確認します。"},
     {"srv.howdns", L"Amigos: {0}, puerto {1}.  ", L"Friends: {0}, port {1}.  ", L"フレンド: {0}, ポート {1}。  "},
+    // feat/mods
+    {"mods.err.net", L"No se pudo conectar con el Workshop de Steam (¿sin conexión?).", L"Could not reach the Steam Workshop (no connection?).", L"Steamワークショップに接続できませんでした (オフライン?)。"},
+    {"mods.err.http", L"El Workshop respondió con el error {0}.", L"The Workshop answered with error {0}.", L"ワークショップがエラー {0} を返しました。"},
+    {"mods.err.page", L"La página del Workshop cambió y no se pudo leer.", L"The Workshop page changed and could not be read.", L"ワークショップのページが変更されたため読み込めませんでした。"},
 };

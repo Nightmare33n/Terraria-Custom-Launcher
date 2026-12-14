@@ -1480,3 +1480,70 @@ TEST(mods_tmod_real_icons) {
     CHECK(calIcon && calIcon->compare(0, 8, kPngSig, 8) == 0, L"icon.png de CalamityMod");
     CHECK(!tmodDisplayName(cal).empty(), L"nombre de CalamityMod");
 }
+
+#include "Workshop.h"
+
+// Igual que la pagina real: el JSON va dentro de una cadena, con las comillas internas escapadas.
+static const char kWorkshopSample[] =
+    R"(<script>window.x = {"loaderData":["{\"queries\":[{\"state\":{\"data\":{\"results\":[{\"publishedfileid\":\"\"},)"
+    R"({\"publishedfileid\":\"2760520795\",\"creator\":\"76561198110858189\",\"consumer_appid\":1281930,\"file_type\":0,)"
+    R"(\"preview_url\":\"https:\\/\\/images.steamusercontent.com\\/ugc\\/7416\\/14AA\\/\",\"title\":\"Particle Library\",)"
+    R"(\"short_description\":\"Say \\\"hi\\\" caf\\u00e9 ñand\\\\more\",\"workshop_accepted\":false,)"
+    R"(\"tags\":[{\"tag\":\"library\",\"display_name\":\"Library\"}],\"subscriptions\":989748,\"favorited\":1},)"
+    R"({\"publishedfileid\":\"3398127341\",\"consumer_appid\":1281930,\"preview_url\":\"https://img/b.png\",)"
+    R"(\"title\":\"Bloodshed+ || Better Blood\",\"short_description\":\"Blood\"},)"
+    R"({\"publishedfileid\":\"2760520795\",\"title\":\"Repetido\"},)"
+    R"({\"publishedfileid\":\"111\",\"consumer_appid\":105600,\"title\":\"Otro juego\"}]}}}]}"]};</script>)";
+
+TEST(mods_workshop_parse_escaped) {
+    auto items = parseWorkshopSearch(kWorkshopSample);
+    CHECK(items.size() == 2, std::to_wstring(items.size()));
+    if (items.size() < 2) return;
+    CHECK(items[0].id == L"2760520795", items[0].id);
+    CHECK(items[0].title == L"Particle Library", items[0].title);
+    CHECK(items[0].previewUrl == L"https://images.steamusercontent.com/ugc/7416/14AA/", items[0].previewUrl);
+    CHECK(items[0].description == L"Say \"hi\" café ñand\\more", items[0].description);
+    CHECK(items[0].subscriptions == 989748, std::to_wstring(items[0].subscriptions));
+    CHECK(items[1].id == L"3398127341" && items[1].title == L"Bloodshed+ || Better Blood", items[1].title);
+    CHECK(items[1].subscriptions == -1 && items[1].previewUrl == L"https://img/b.png", items[1].previewUrl);
+}
+
+TEST(mods_workshop_parse_plain_and_junk) {
+    std::string plain =
+        R"({"results":[{"publishedfileid":"42","consumer_appid":1281930,"preview_url":"https://x/y.jpg",)"
+        R"("title":"Mod \"A\"","short_description":"dé","subscriptions":7}]})";
+    auto items = parseWorkshopSearch(plain);
+    CHECK(items.size() == 1 && items[0].id == L"42" && items[0].title == L"Mod \"A\"" &&
+              items[0].description == L"dé" && items[0].subscriptions == 7,
+          items.empty() ? L"vacio" : items[0].title);
+    CHECK(parseWorkshopSearch("").empty(), L"vacio");
+    CHECK(parseWorkshopSearch("<html>sin resultados</html>").empty(), L"sin resultados");
+    // cortado a la mitad: no se cuelga
+    std::string cut(kWorkshopSample, 300);
+    parseWorkshopSearch(cut);
+    CHECK(parseWorkshopSearch(R"(\"publishedfileid\":\"12a\")").empty(), L"id no numerico");
+}
+
+TEST(mods_workshop_browse_path) {
+    CHECK(workshopBrowsePath(L"") == L"/workshop/browse/?appid=1281930&browsesort=trend&section=readytouseitems",
+          workshopBrowsePath(L""));
+    CHECK(workshopBrowsePath(L"   ") == workshopBrowsePath(L""), L"solo espacios = populares");
+    CHECK(workshopBrowsePath(L"calamity mod") ==
+              L"/workshop/browse/?appid=1281930&searchtext=calamity%20mod&browsesort=textsearch&section=readytouseitems",
+          workshopBrowsePath(L"calamity mod"));
+    CHECK(workshopBrowsePath(L"ñ&=#") ==
+              L"/workshop/browse/?appid=1281930&searchtext=%C3%B1%26%3D%23&browsesort=textsearch&section=readytouseitems",
+          workshopBrowsePath(L"ñ&=#"));
+}
+
+// Una sola consulta real (solo lectura) al Workshop.
+TEST(mods_workshop_live_search) {
+    std::wstring err;
+    auto items = fetchWorkshopSearch(L"Particle Library", &err);
+    CHECK(items.has_value(), L"fallo la consulta: " + err);
+    if (!items) return;
+    bool found = false;
+    for (auto& it : *items)
+        if (it.id == L"2760520795") found = it.previewUrl.rfind(L"https://", 0) == 0 && !it.title.empty();
+    CHECK(found, L"no aparecio Particle Library (" + std::to_wstring(items->size()) + L" resultados)");
+}
