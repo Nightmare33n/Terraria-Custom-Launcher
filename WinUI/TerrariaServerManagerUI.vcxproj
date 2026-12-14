@@ -123,6 +123,7 @@
     <ClInclude Include="GameArt.h" />
     <ClInclude Include="Ddns.h" />
     <ClInclude Include="SteamLocate.h" />
+    <ClInclude Include="TmodArchive.h" />
     <None Include="StringTable.inl" />
   </ItemGroup>
   <ItemGroup>
@@ -179,6 +180,9 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Ddns.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="TmodArchive.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
   </ItemGroup>

@@ -1349,3 +1349,134 @@ TEST(fix_enabled_restore_once) {
     CHECK(!restoreEnabledIfChanged(f, snap), L"no debe tocar cambios del usuario");
     CHECK(readFile(f) == "[\"A\",\"B\",\"C\"]", L"borro el cambio del usuario");
 }
+
+// ---- feat/mods
+
+#include "TmodArchive.h"
+
+// Cadena .NET (largo 7 bits + UTF-8).
+static std::string netStr(const std::string& s) {
+    std::string out;
+    uint32_t n = (uint32_t)s.size();
+    do {
+        uint8_t b = n & 0x7F;
+        n >>= 7;
+        if (n) b |= 0x80;
+        out.push_back((char)b);
+    } while (n);
+    return out + s;
+}
+
+static std::string int32le(uint32_t v) {
+    std::string s(4, '\0');
+    for (int i = 0; i < 4; i++) s[i] = (char)((v >> (8 * i)) & 0xFF);
+    return s;
+}
+
+struct FakeTmodFile {
+    std::string path, data;
+    uint32_t size;  // sin comprimir
+};
+
+// .tmod sintetico con el mismo formato que tModLoader 1.4.
+static void writeFakeTmod(const fs::path& f, const std::string& name, const std::string& version,
+                          const std::string& tml, const std::vector<FakeTmodFile>& files) {
+    std::string body = netStr(name) + netStr(version) + int32le((uint32_t)files.size());
+    for (auto& e : files) body += netStr(e.path) + int32le(e.size) + int32le((uint32_t)e.data.size());
+    for (auto& e : files) body += e.data;
+    std::string all = "TMOD" + netStr(tml) + std::string(20 + 256, '\0') + int32le((uint32_t)body.size()) + body;
+    std::ofstream(f, std::ios::binary | std::ios::trunc).write(all.data(), (std::streamsize)all.size());
+}
+
+static const char kPngSig[] = "\x89PNG\r\n\x1a\n";
+
+static std::string fakeInfo(const std::string& displayName) {
+    // author, version, displayName como las escribe BuildProperties; termina con una etiqueta vacia.
+    return netStr("author") + netStr("Yo") + netStr("version") + netStr("1.0") + netStr("displayName") +
+           netStr(displayName) + netStr("");
+}
+
+TEST(mods_inflate_vectors) {
+    std::string out;
+    // fijo (Huffman estatico)
+    const char fixed[] = "\xcb\xc8\xcf\x49\x54\xc8\x80\x13\xb9\xa5\x79\x29\xf9\x00";
+    CHECK(inflateRaw((const uint8_t*)fixed, sizeof(fixed) - 1, out, 20) && out == "hola hola hola mundo",
+          L"fijo: " + std::wstring(out.begin(), out.end()));
+    // sin comprimir (bloque almacenado)
+    const char stored[] = "\x01\x14\x00\xeb\xff\x68\x6f\x6c\x61\x20\x68\x6f\x6c\x61\x20\x68\x6f\x6c\x61\x20\x6d\x75\x6e\x64\x6f";
+    out.clear();
+    CHECK(inflateRaw((const uint8_t*)stored, sizeof(stored) - 1, out) && out == "hola hola hola mundo", L"almacenado");
+    // dinamico
+    const char dyn[] =
+        "\x25\x8b\x89\x09\x00\x30\x0c\x02\x57\xc9\x6a\x77\xa6\xfb\xaf\x50\x4b\x05\x11\x3f\x3c\xe3\x0a\x27\xc8\x04\xd4"
+        "\xd9\xca\x94\x6b\xe4\xb5\xcf\x40\x52\xdd\x46\x69\xde\xe9\xc7\xf4\xd2\xce\x0b";
+    out.clear();
+    std::string expected =
+        "abe bdbaaecaba caabbb daab aabdbcbadbaa aabaacc aadcbacbcbcaaaaaaaa abbaacb";
+    CHECK(inflateRaw((const uint8_t*)dyn, sizeof(dyn) - 1, out, expected.size()) && out == expected,
+          L"dinamico: " + std::wstring(out.begin(), out.end()));
+    // tamano esperado distinto o datos cortados: falla sin colgarse
+    out.clear();
+    CHECK(!inflateRaw((const uint8_t*)fixed, sizeof(fixed) - 1, out, 19), L"tamano distinto deberia fallar");
+    out.clear();
+    CHECK(!inflateRaw((const uint8_t*)dyn, 10, out), L"datos cortados deberian fallar");
+    out.clear();
+    const char junk[] = "\xff\xff\xff\xff\xff\xff";
+    CHECK(!inflateRaw((const uint8_t*)junk, 6, out), L"basura deberia fallar");
+}
+
+TEST(mods_chat_tags_and_info) {
+    CHECK(stripChatTags(L"[c/FF0000:Cala][c/00FF00:mity] Mod") == L"Calamity Mod", stripChatTags(L"[c/FF0000:Cala][c/00FF00:mity] Mod"));
+    CHECK(stripChatTags(L"[i:29] Vida [i/s5:12]extra") == L" Vida extra", stripChatTags(L"[i:29] Vida [i/s5:12]extra"));
+    CHECK(stripChatTags(L"Sin [etiquetas") == L"Sin [etiquetas", L"corchete suelto se conserva");
+    CHECK(displayNameFromInfo(fakeInfo("Mi Mod")) == L"Mi Mod", displayNameFromInfo(fakeInfo("Mi Mod")));
+    CHECK(displayNameFromInfo(netStr("author") + netStr("x")) == L"", L"sin displayName");
+    CHECK(displayNameFromInfo("") == L"", L"vacio");
+}
+
+TEST(mods_tmod_synthetic) {
+    fs::path dir = selfTestTempDir(L"mods_tmod_synth");
+    const char fixed[] = "\xcb\xc8\xcf\x49\x54\xc8\x80\x13\xb9\xa5\x79\x29\xf9\x00";
+    std::string png = std::string(kPngSig, 8) + "datos";
+    writeFakeTmod(dir / L"Falso.tmod", "Falso", "1.2.3", "2026.6.3.4",
+                  {{"Falso.dll", "MZ1234", 6},
+                   {"notas.txt", std::string(fixed, 14), 20},
+                   {"Info", fakeInfo("[c/FFAA00:Falso] Mod"), (uint32_t)fakeInfo("[c/FFAA00:Falso] Mod").size()},
+                   {"icon.png", png, (uint32_t)png.size()}});
+    auto entries = readTmodEntries(dir / L"Falso.tmod");
+    CHECK(entries && entries->size() == 4, L"tabla de archivos");
+    if (entries && entries->size() == 4) CHECK((*entries)[3].path == L"icon.png" && (*entries)[1].compressedSize == 14, L"rutas/largos");
+    auto notas = readTmodEntry(dir / L"Falso.tmod", L"notas.txt");
+    CHECK(notas && *notas == "hola hola hola mundo", L"entrada comprimida");
+    auto dll = readTmodEntry(dir / L"Falso.tmod", L"Falso.dll");
+    CHECK(dll && *dll == "MZ1234", L"entrada sin comprimir");
+    CHECK(!readTmodEntry(dir / L"Falso.tmod", L"no.txt"), L"entrada inexistente");
+    CHECK(tmodDisplayName(dir / L"Falso.tmod") == L"Falso Mod", tmodDisplayName(dir / L"Falso.tmod"));
+    auto icon = cachedModIcon(dir / L"Falso.tmod", L"Falso-1.2.3", dir / L"cache");
+    CHECK(icon && fs::exists(*icon) && slurp(*icon) == png, L"icono en cache");
+    // archivo cortado: no se cuelga ni devuelve basura
+    std::string all = slurp(dir / L"Falso.tmod");
+    std::ofstream(dir / L"Corto.tmod", std::ios::binary).write(all.data(), (std::streamsize)all.size() - 10);
+    CHECK(!readTmodEntry(dir / L"Corto.tmod", L"icon.png"), L"entrada cortada");
+    std::ofstream(dir / L"Basura.tmod", std::ios::binary) << "TMOD\x05hola";
+    CHECK(!readTmodEntries(dir / L"Basura.tmod"), L"basura");
+    // sin icono
+    writeFakeTmod(dir / L"SinIcono.tmod", "SinIcono", "1.0", "2026.6.3.4", {{"Info", fakeInfo("X"), (uint32_t)fakeInfo("X").size()}});
+    CHECK(!cachedModIcon(dir / L"SinIcono.tmod", L"SinIcono-1.0", dir / L"cache"), L"sin icono");
+}
+
+// Solo lectura: mods reales del usuario y del Workshop.
+TEST(mods_tmod_real_icons) {
+    fs::path local = mainModsDir() / L"ColoredDamageTypes.tmod";
+    auto entries = readTmodEntries(local);
+    CHECK(entries && entries->size() >= 4, L"tabla de ColoredDamageTypes");
+    auto info = readTmodEntry(local, L"Info");  // Info va comprimido
+    CHECK(info && info->size() == 2017, info ? std::to_wstring(info->size()) : L"sin Info");
+    CHECK(tmodDisplayName(local) == L"Colored Damage Types", tmodDisplayName(local));
+    auto icon = readTmodEntry(local, L"icon.png");
+    CHECK(icon && icon->size() == 8443 && icon->compare(0, 8, kPngSig, 8) == 0, L"icon.png local");
+    fs::path cal = kWorkshop / L"2824688072" / L"2026.6" / L"CalamityMod.tmod";
+    auto calIcon = readTmodEntry(cal, L"icon.png");
+    CHECK(calIcon && calIcon->compare(0, 8, kPngSig, 8) == 0, L"icon.png de CalamityMod");
+    CHECK(!tmodDisplayName(cal).empty(), L"nombre de CalamityMod");
+}
