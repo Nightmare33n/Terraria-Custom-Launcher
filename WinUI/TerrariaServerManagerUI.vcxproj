@@ -126,6 +126,10 @@
     <ClInclude Include="Sharing.h" />
     <ClInclude Include="SharePanel.h" />
     <ClInclude Include="Junction.h" />
+    <ClInclude Include="TmodArchive.h" />
+    <ClInclude Include="Workshop.h" />
+    <ClInclude Include="ModLibrary.h" />
+    <ClInclude Include="ModsPage.h" />
     <None Include="StringTable.inl" />
   </ItemGroup>
   <ItemGroup>
@@ -188,6 +192,15 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Junction.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="TmodArchive.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Workshop.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="ModLibrary.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
   </ItemGroup>

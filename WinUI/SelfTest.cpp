@@ -1658,3 +1658,396 @@ TEST(inst_players_in) {
           std::to_wstring(list.size()));
     CHECK(playersIn(base / L"no-existe").empty(), L"carpeta inexistente");
 }
+
+// ---- feat/mods
+
+#include "TmodArchive.h"
+
+// Cadena .NET (largo 7 bits + UTF-8).
+static std::string netStr(const std::string& s) {
+    std::string out;
+    uint32_t n = (uint32_t)s.size();
+    do {
+        uint8_t b = n & 0x7F;
+        n >>= 7;
+        if (n) b |= 0x80;
+        out.push_back((char)b);
+    } while (n);
+    return out + s;
+}
+
+static std::string int32le(uint32_t v) {
+    std::string s(4, '\0');
+    for (int i = 0; i < 4; i++) s[i] = (char)((v >> (8 * i)) & 0xFF);
+    return s;
+}
+
+struct FakeTmodFile {
+    std::string path, data;
+    uint32_t size;  // sin comprimir
+};
+
+// .tmod sintetico con el mismo formato que tModLoader 1.4.
+static void writeFakeTmod(const fs::path& f, const std::string& name, const std::string& version,
+                          const std::string& tml, const std::vector<FakeTmodFile>& files) {
+    std::string body = netStr(name) + netStr(version) + int32le((uint32_t)files.size());
+    for (auto& e : files) body += netStr(e.path) + int32le(e.size) + int32le((uint32_t)e.data.size());
+    for (auto& e : files) body += e.data;
+    std::string all = "TMOD" + netStr(tml) + std::string(20 + 256, '\0') + int32le((uint32_t)body.size()) + body;
+    std::ofstream(f, std::ios::binary | std::ios::trunc).write(all.data(), (std::streamsize)all.size());
+}
+
+static const char kPngSig[] = "\x89PNG\r\n\x1a\n";
+
+static std::string fakeInfo(const std::string& displayName) {
+    // author, version, displayName como las escribe BuildProperties; termina con una etiqueta vacia.
+    return netStr("author") + netStr("Yo") + netStr("version") + netStr("1.0") + netStr("displayName") +
+           netStr(displayName) + netStr("");
+}
+
+TEST(mods_inflate_vectors) {
+    std::string out;
+    // fijo (Huffman estatico)
+    const char fixed[] = "\xcb\xc8\xcf\x49\x54\xc8\x80\x13\xb9\xa5\x79\x29\xf9\x00";
+    CHECK(inflateRaw((const uint8_t*)fixed, sizeof(fixed) - 1, out, 20) && out == "hola hola hola mundo",
+          L"fijo: " + std::wstring(out.begin(), out.end()));
+    // sin comprimir (bloque almacenado)
+    const char stored[] = "\x01\x14\x00\xeb\xff\x68\x6f\x6c\x61\x20\x68\x6f\x6c\x61\x20\x68\x6f\x6c\x61\x20\x6d\x75\x6e\x64\x6f";
+    out.clear();
+    CHECK(inflateRaw((const uint8_t*)stored, sizeof(stored) - 1, out) && out == "hola hola hola mundo", L"almacenado");
+    // dinamico
+    const char dyn[] =
+        "\x25\x8b\x89\x09\x00\x30\x0c\x02\x57\xc9\x6a\x77\xa6\xfb\xaf\x50\x4b\x05\x11\x3f\x3c\xe3\x0a\x27\xc8\x04\xd4"
+        "\xd9\xca\x94\x6b\xe4\xb5\xcf\x40\x52\xdd\x46\x69\xde\xe9\xc7\xf4\xd2\xce\x0b";
+    out.clear();
+    std::string expected =
+        "abe bdbaaecaba caabbb daab aabdbcbadbaa aabaacc aadcbacbcbcaaaaaaaa abbaacb";
+    CHECK(inflateRaw((const uint8_t*)dyn, sizeof(dyn) - 1, out, expected.size()) && out == expected,
+          L"dinamico: " + std::wstring(out.begin(), out.end()));
+    // tamano esperado distinto o datos cortados: falla sin colgarse
+    out.clear();
+    CHECK(!inflateRaw((const uint8_t*)fixed, sizeof(fixed) - 1, out, 19), L"tamano distinto deberia fallar");
+    out.clear();
+    CHECK(!inflateRaw((const uint8_t*)dyn, 10, out), L"datos cortados deberian fallar");
+    out.clear();
+    const char junk[] = "\xff\xff\xff\xff\xff\xff";
+    CHECK(!inflateRaw((const uint8_t*)junk, 6, out), L"basura deberia fallar");
+}
+
+TEST(mods_chat_tags_and_info) {
+    CHECK(stripChatTags(L"[c/FF0000:Cala][c/00FF00:mity] Mod") == L"Calamity Mod", stripChatTags(L"[c/FF0000:Cala][c/00FF00:mity] Mod"));
+    CHECK(stripChatTags(L"[i:29] Vida [i/s5:12]extra") == L" Vida extra", stripChatTags(L"[i:29] Vida [i/s5:12]extra"));
+    CHECK(stripChatTags(L"Sin [etiquetas") == L"Sin [etiquetas", L"corchete suelto se conserva");
+    CHECK(displayNameFromInfo(fakeInfo("Mi Mod")) == L"Mi Mod", displayNameFromInfo(fakeInfo("Mi Mod")));
+    CHECK(displayNameFromInfo(netStr("author") + netStr("x")) == L"", L"sin displayName");
+    CHECK(displayNameFromInfo("") == L"", L"vacio");
+}
+
+TEST(mods_tmod_synthetic) {
+    fs::path dir = selfTestTempDir(L"mods_tmod_synth");
+    const char fixed[] = "\xcb\xc8\xcf\x49\x54\xc8\x80\x13\xb9\xa5\x79\x29\xf9\x00";
+    std::string png = std::string(kPngSig, 8) + "datos";
+    writeFakeTmod(dir / L"Falso.tmod", "Falso", "1.2.3", "2026.6.3.4",
+                  {{"Falso.dll", "MZ1234", 6},
+                   {"notas.txt", std::string(fixed, 14), 20},
+                   {"Info", fakeInfo("[c/FFAA00:Falso] Mod"), (uint32_t)fakeInfo("[c/FFAA00:Falso] Mod").size()},
+                   {"icon.png", png, (uint32_t)png.size()}});
+    auto entries = readTmodEntries(dir / L"Falso.tmod");
+    CHECK(entries && entries->size() == 4, L"tabla de archivos");
+    if (entries && entries->size() == 4) CHECK((*entries)[3].path == L"icon.png" && (*entries)[1].compressedSize == 14, L"rutas/largos");
+    auto notas = readTmodEntry(dir / L"Falso.tmod", L"notas.txt");
+    CHECK(notas && *notas == "hola hola hola mundo", L"entrada comprimida");
+    auto dll = readTmodEntry(dir / L"Falso.tmod", L"Falso.dll");
+    CHECK(dll && *dll == "MZ1234", L"entrada sin comprimir");
+    CHECK(!readTmodEntry(dir / L"Falso.tmod", L"no.txt"), L"entrada inexistente");
+    CHECK(tmodDisplayName(dir / L"Falso.tmod") == L"Falso Mod", tmodDisplayName(dir / L"Falso.tmod"));
+    auto icon = cachedModIcon(dir / L"Falso.tmod", L"Falso-1.2.3", dir / L"cache");
+    CHECK(icon && fs::exists(*icon) && slurp(*icon) == png, L"icono en cache");
+    // archivo cortado: no se cuelga ni devuelve basura
+    std::string all = slurp(dir / L"Falso.tmod");
+    std::ofstream(dir / L"Corto.tmod", std::ios::binary).write(all.data(), (std::streamsize)all.size() - 10);
+    CHECK(!readTmodEntry(dir / L"Corto.tmod", L"icon.png"), L"entrada cortada");
+    std::ofstream(dir / L"Basura.tmod", std::ios::binary) << "TMOD\x05hola";
+    CHECK(!readTmodEntries(dir / L"Basura.tmod"), L"basura");
+    // sin icono
+    writeFakeTmod(dir / L"SinIcono.tmod", "SinIcono", "1.0", "2026.6.3.4", {{"Info", fakeInfo("X"), (uint32_t)fakeInfo("X").size()}});
+    CHECK(!cachedModIcon(dir / L"SinIcono.tmod", L"SinIcono-1.0", dir / L"cache"), L"sin icono");
+}
+
+// Solo lectura: mods reales del usuario y del Workshop.
+TEST(mods_tmod_real_icons) {
+    fs::path local = mainModsDir() / L"ColoredDamageTypes.tmod";
+    auto entries = readTmodEntries(local);
+    CHECK(entries && entries->size() >= 4, L"tabla de ColoredDamageTypes");
+    auto info = readTmodEntry(local, L"Info");  // Info va comprimido
+    CHECK(info && info->size() == 2017, info ? std::to_wstring(info->size()) : L"sin Info");
+    CHECK(tmodDisplayName(local) == L"Colored Damage Types", tmodDisplayName(local));
+    auto icon = readTmodEntry(local, L"icon.png");
+    CHECK(icon && icon->size() == 8443 && icon->compare(0, 8, kPngSig, 8) == 0, L"icon.png local");
+    fs::path cal = kWorkshop / L"2824688072" / L"2026.6" / L"CalamityMod.tmod";
+    auto calIcon = readTmodEntry(cal, L"icon.png");
+    CHECK(calIcon && calIcon->compare(0, 8, kPngSig, 8) == 0, L"icon.png de CalamityMod");
+    CHECK(!tmodDisplayName(cal).empty(), L"nombre de CalamityMod");
+}
+
+#include "Workshop.h"
+
+// Igual que la pagina real: el JSON va dentro de una cadena, con las comillas internas escapadas.
+static const char kWorkshopSample[] =
+    R"(<script>window.x = {"loaderData":["{\"queries\":[{\"state\":{\"data\":{\"results\":[{\"publishedfileid\":\"\"},)"
+    R"({\"publishedfileid\":\"2760520795\",\"creator\":\"76561198110858189\",\"consumer_appid\":1281930,\"file_type\":0,)"
+    R"(\"preview_url\":\"https:\\/\\/images.steamusercontent.com\\/ugc\\/7416\\/14AA\\/\",\"title\":\"Particle Library\",)"
+    R"(\"short_description\":\"Say \\\"hi\\\" caf\\u00e9 ñand\\\\more\",\"workshop_accepted\":false,)"
+    R"(\"tags\":[{\"tag\":\"library\",\"display_name\":\"Library\"}],\"subscriptions\":989748,\"favorited\":1},)"
+    R"({\"publishedfileid\":\"3398127341\",\"consumer_appid\":1281930,\"preview_url\":\"https://img/b.png\",)"
+    R"(\"title\":\"Bloodshed+ || Better Blood\",\"short_description\":\"Blood\"},)"
+    R"({\"publishedfileid\":\"2760520795\",\"title\":\"Repetido\"},)"
+    R"({\"publishedfileid\":\"111\",\"consumer_appid\":105600,\"title\":\"Otro juego\"}]}}}]}"]};</script>)";
+
+TEST(mods_workshop_parse_escaped) {
+    auto items = parseWorkshopSearch(kWorkshopSample);
+    CHECK(items.size() == 2, std::to_wstring(items.size()));
+    if (items.size() < 2) return;
+    CHECK(items[0].id == L"2760520795", items[0].id);
+    CHECK(items[0].title == L"Particle Library", items[0].title);
+    CHECK(items[0].previewUrl == L"https://images.steamusercontent.com/ugc/7416/14AA/", items[0].previewUrl);
+    CHECK(items[0].description == L"Say \"hi\" café ñand\\more", items[0].description);
+    CHECK(items[0].subscriptions == 989748, std::to_wstring(items[0].subscriptions));
+    CHECK(items[1].id == L"3398127341" && items[1].title == L"Bloodshed+ || Better Blood", items[1].title);
+    CHECK(items[1].subscriptions == -1 && items[1].previewUrl == L"https://img/b.png", items[1].previewUrl);
+}
+
+TEST(mods_workshop_parse_plain_and_junk) {
+    std::string plain =
+        R"({"results":[{"publishedfileid":"42","consumer_appid":1281930,"preview_url":"https://x/y.jpg",)"
+        R"("title":"Mod \"A\"","short_description":"dé","subscriptions":7}]})";
+    auto items = parseWorkshopSearch(plain);
+    CHECK(items.size() == 1 && items[0].id == L"42" && items[0].title == L"Mod \"A\"" &&
+              items[0].description == L"dé" && items[0].subscriptions == 7,
+          items.empty() ? L"vacio" : items[0].title);
+    CHECK(parseWorkshopSearch("").empty(), L"vacio");
+    CHECK(parseWorkshopSearch("<html>sin resultados</html>").empty(), L"sin resultados");
+    // cortado a la mitad: no se cuelga
+    std::string cut(kWorkshopSample, 300);
+    parseWorkshopSearch(cut);
+    CHECK(parseWorkshopSearch(R"(\"publishedfileid\":\"12a\")").empty(), L"id no numerico");
+}
+
+TEST(mods_workshop_browse_path) {
+    CHECK(workshopBrowsePath(L"") == L"/workshop/browse/?appid=1281930&browsesort=trend&section=readytouseitems",
+          workshopBrowsePath(L""));
+    CHECK(workshopBrowsePath(L"   ") == workshopBrowsePath(L""), L"solo espacios = populares");
+    CHECK(workshopBrowsePath(L"calamity mod") ==
+              L"/workshop/browse/?appid=1281930&searchtext=calamity%20mod&browsesort=textsearch&section=readytouseitems",
+          workshopBrowsePath(L"calamity mod"));
+    CHECK(workshopBrowsePath(L"ñ&=#") ==
+              L"/workshop/browse/?appid=1281930&searchtext=%C3%B1%26%3D%23&browsesort=textsearch&section=readytouseitems",
+          workshopBrowsePath(L"ñ&=#"));
+}
+
+// Una sola consulta real (solo lectura) al Workshop.
+TEST(mods_workshop_live_search) {
+    std::wstring err;
+    auto items = fetchWorkshopSearch(L"Particle Library", &err);
+    CHECK(items.has_value(), L"fallo la consulta: " + err);
+    if (!items) return;
+    bool found = false;
+    for (auto& it : *items)
+        if (it.id == L"2760520795") found = it.previewUrl.rfind(L"https://", 0) == 0 && !it.title.empty();
+    CHECK(found, L"no aparecio Particle Library (" + std::to_wstring(items->size()) + L" resultados)");
+}
+
+#include "ModLibrary.h"
+
+static const InstalledMod* findInstalled(const std::vector<InstalledMod>& mods, const std::wstring& name) {
+    for (auto& m : mods)
+        if (m.name == name) return &m;
+    return nullptr;
+}
+
+static void fakeMod(const fs::path& f, const std::string& name, const std::string& version,
+                    const std::string& tml = "2026.6.3.4") {
+    std::error_code ec;
+    fs::create_directories(f.parent_path(), ec);
+    std::string info = fakeInfo("[c/FFFFFF:" + name + "] Bonito");
+    writeFakeTmod(f, name, version, tml, {{"Info", info, (uint32_t)info.size()}});
+}
+
+TEST(mods_enabled_json_format_and_toggle) {
+    CHECK(formatEnabledJson({L"A", L"B"}, true) == "[\r\n  \"A\",\r\n  \"B\"\r\n]\r\n", L"formato con salto final");
+    CHECK(formatEnabledJson({L"A"}, false) == "[\r\n  \"A\"\r\n]", L"formato sin salto final");
+    CHECK(formatEnabledJson({}, false) == "[]", L"vacio");
+    CHECK(formatEnabledJson({L"a\"b\\c"}, false) == "[\r\n  \"a\\\"b\\\\c\"\r\n]", L"escapes");
+    fs::path f = selfTestTempDir(L"mods_enabled") / L"Mods" / L"enabled.json";
+    fs::create_directories(f.parent_path());
+    writeFile(f, "[\r\n  \"Uno\",\r\n  \"Dos\",\r\n  \"Tres\"\r\n]");
+    CHECK(setModEnabled(f, L"Dos", false), L"desactivar");
+    CHECK(readFile(f) == "[\r\n  \"Uno\",\r\n  \"Tres\"\r\n]", L"quito Dos conservando orden y sin salto final");
+    CHECK(setModEnabled(f, L"Cuatro", true), L"activar");
+    CHECK(setModEnabled(f, L"Cuatro", true), L"activar dos veces");
+    auto names = readEnabledJson(f);
+    CHECK(names.size() == 3 && names[2] == L"Cuatro", std::to_wstring(names.size()));
+    // con salto final se conserva
+    writeFile(f, "[\r\n  \"Uno\"\r\n]\r\n");
+    CHECK(setModEnabled(f, L"Dos", true) && readFile(f) == "[\r\n  \"Uno\",\r\n  \"Dos\"\r\n]\r\n", L"salto final");
+    // sin archivo: se crea
+    fs::path g = f.parent_path() / L"otro" / L"enabled.json";
+    fs::create_directories(g.parent_path());
+    CHECK(setModEnabled(g, L"X", true) && readEnabledJson(g) == std::vector<std::wstring>{L"X"}, L"crear");
+}
+
+TEST(mods_cmdline_profile_predicate) {
+    std::wstring dotnet = L"\"C:\\Steam\\steamapps\\common\\tModLoader\\dotnet\\dotnet.exe\" ";
+    std::wstring client = dotnet + L"tModLoader.dll";
+    std::wstring server = dotnet + L"tModLoader.dll -server -config serverconfig.txt";
+    std::wstring inst = dotnet + L"tModLoader.dll -tmlsavedirectory \"C:\\Users\\x\\Documents\\TerrariaServerManager\\Instancias\\Pack A\" -steamworkshopfolder none";
+    std::optional<fs::path> instDir = fs::path(L"C:\\Users\\X\\Documents\\TerrariaServerManager\\Instancias\\Pack A\\");
+    CHECK(commandLineUsesProfile(client, std::nullopt), L"cliente normal = principal");
+    CHECK(commandLineUsesProfile(server, std::nullopt), L"servidor normal = principal");
+    CHECK(!commandLineUsesProfile(inst, std::nullopt), L"instancia no es principal");
+    CHECK(commandLineUsesProfile(inst, instDir), L"instancia (mayusculas y barra final)");
+    CHECK(!commandLineUsesProfile(inst, fs::path(L"C:\\Users\\x\\Documents\\TerrariaServerManager\\Instancias\\Pack")),
+          L"otra instancia con prefijo igual");
+    CHECK(!commandLineUsesProfile(client, instDir), L"cliente normal no usa la instancia");
+    CHECK(!commandLineUsesProfile(L"\"C:\\Windows\\notepad.exe\" algo.txt", std::nullopt), L"otro programa");
+    CHECK(commandLineUsesProfile(dotnet + L"tModLoader.dll -tmlsavedirectory C:\\Inst\\B -server", fs::path(L"C:/Inst/B")),
+          L"sin comillas y con /");
+}
+
+// Solo lectura: lista los procesos (debe verse este mismo).
+TEST(mods_running_cmdlines_readonly) {
+    auto all = runningCommandLines();
+    bool self = false;
+    for (auto& c : all) self |= c.find(L"--selftest") != std::wstring::npos;
+    CHECK(all.size() > 5 && self, std::to_wstring(all.size()) + L" procesos");
+}
+
+TEST(mods_list_temp_profile) {
+    fs::path base = selfTestTempDir(L"mods_list");
+    fs::path ws = base / L"workshop", mods = base / L"inst" / L"Mods";
+    fakeMod(ws / L"100" / L"2026.6" / L"A.tmod", "A", "1.1");
+    fakeMod(ws / L"200" / L"2026.6" / L"B.tmod", "B", "2.0");
+    fakeMod(mods / L"A.tmod", "A", "1.0");
+    fakeMod(mods / L"B.tmod", "B", "2.0");
+    fakeMod(mods / L"C.tmod", "C", "0.5");
+    fakeMod(mods / L"D.tmod", "D", "3.0", "2099.1.1.1");
+    writeFile(mods / L"enabled.json", "[\r\n  \"A\",\r\n  \"C\"\r\n]");
+
+    // Como el juego normal: Mods + Workshop.
+    ModProfile main{L"Principal", mods, ws, std::nullopt};
+    auto list = listInstalledMods(main, L"2026.10.3.1", ws);
+    CHECK(list.size() == 4, std::to_wstring(list.size()));
+    auto a = findInstalled(list, L"A");
+    CHECK(a && a->source == ModSource::Workshop && a->version == L"1.1" && a->workshopId == L"100" && a->enabled,
+          a ? a->version : L"falta A");
+    CHECK(a && a->localVersion == L"1.0" && a->newerVersion == L"1.1", L"A: copia suelta vieja");
+    CHECK(a && a->displayName == L"A Bonito", a ? a->displayName : L"");
+    auto b = findInstalled(list, L"B");
+    CHECK(b && b->source == ModSource::Workshop && !b->enabled && b->newerVersion.empty(), L"B: empate gana Workshop");
+    auto c = findInstalled(list, L"C");
+    CHECK(c && c->source == ModSource::Local && c->enabled && c->compatible && c->file == mods / L"C.tmod", L"C suelto");
+    auto d = findInstalled(list, L"D");
+    CHECK(d && !d->compatible && d->version == L"3.0", L"D incompatible");
+
+    // Como una instancia: solo su Mods; el Workshop de Steam sirve de referencia.
+    ModProfile inst{L"Pack", mods, std::nullopt, base / L"inst"};
+    list = listInstalledMods(inst, L"2026.10.3.1", ws);
+    a = findInstalled(list, L"A");
+    CHECK(a && a->source == ModSource::Local && a->version == L"1.0" && a->newerVersion == L"1.1" &&
+              a->newerFile == ws / L"100" / L"2026.6" / L"A.tmod" && a->workshopId == L"100",
+          a ? a->version + L" / " + a->newerVersion : L"falta A");
+    b = findInstalled(list, L"B");
+    CHECK(b && b->source == ModSource::Local && b->newerVersion.empty(), L"B igual al Workshop: sin aviso");
+}
+
+TEST(mods_install_temp_profile) {
+    fs::path base = selfTestTempDir(L"mods_install");
+    fs::path mods = base / L"inst" / L"Mods";
+    fakeMod(mods / L"A.tmod", "A", "1.0");
+    fakeMod(mods / L"Otro nombre.tmod", "A", "0.9");  // copia vieja con otro nombre de archivo
+    writeFile(mods / L"enabled.json", "[\r\n  \"C\"\r\n]\r\n");
+    fakeMod(base / L"bajado" / L"A.tmod", "A", "1.1");
+    fakeMod(base / L"viejo" / L"A.tmod", "A", "0.5");
+    fakeMod(base / L"bajado" / L"E.tmod", "E", "1.0");
+    ModProfile p{L"Pack", mods, std::nullopt, base / L"inst"};
+    CHECK(modsBackupDir(p).parent_path() == base / L"inst" / L"Respaldo_mods", modsBackupDir(p).wstring());
+
+    std::wstring err;
+    auto r = installTmodIntoProfile(base / L"bajado" / L"A.tmod", p, &err);
+    CHECK(r && r->name == L"A" && r->version == L"1.1" && !r->alreadyInstalled, L"instalar A: " + err);
+    if (!r) return;
+    auto info = readTmodHeader(mods / L"A.tmod");
+    CHECK(info && info->version == L"1.1", L"A.tmod nuevo en su lugar");
+    CHECK(!fs::exists(mods / L"Otro nombre.tmod"), L"la otra copia vieja tambien va al respaldo");
+    CHECK(fs::exists(r->backupDir / L"A.tmod") && fs::exists(r->backupDir / L"Otro nombre.tmod"), r->backupDir.wstring());
+    CHECK(r->backupDir.parent_path() == base / L"inst" / L"Respaldo_mods", r->backupDir.wstring());
+    CHECK(readFile(mods / L"enabled.json") == "[\r\n  \"C\",\r\n  \"A\"\r\n]\r\n", L"A activado");
+
+    auto again = installTmodIntoProfile(base / L"bajado" / L"A.tmod", p, &err);
+    CHECK(again && again->alreadyInstalled && again->backupDir.empty(), L"misma version: no se toca");
+    auto older = installTmodIntoProfile(base / L"viejo" / L"A.tmod", p, &err);
+    CHECK(older && older->alreadyInstalled, L"no baja de version");
+    CHECK(readTmodHeader(mods / L"A.tmod")->version == L"1.1", L"sigue la 1.1");
+
+    auto e = installTmodIntoProfile(base / L"bajado" / L"E.tmod", p, &err);
+    CHECK(e && fs::exists(mods / L"E.tmod") && readEnabledJson(mods / L"enabled.json").size() == 3, L"E nuevo");
+    CHECK(!installTmodIntoProfile(base / L"no-existe.tmod", p, &err) && !err.empty(), L"archivo invalido");
+}
+
+TEST(mods_workshop_cache_roundtrip) {
+    fs::path f = selfTestTempDir(L"mods_cache") / L"workshop.json";
+    CHECK(loadWorkshopCache(f).empty(), L"sin archivo");
+    WorkshopCache c;
+    c[L"2760520795"] = {L"ParticleLibrary", L"3.0.1"};
+    c[L"42"] = {L"Mod\"Raro", L"1"};
+    CHECK(saveWorkshopCache(f, c), L"guardar");
+    auto back = loadWorkshopCache(f);
+    CHECK(back.size() == 2 && back[L"2760520795"].name == L"ParticleLibrary" && back[L"42"].name == L"Mod\"Raro" &&
+              back[L"2760520795"].version == L"3.0.1",
+          std::to_wstring(back.size()));
+    writeFile(f, "{basura");
+    CHECK(loadWorkshopCache(f).empty(), L"basura");
+    // Desde una carpeta del Workshop (solo lectura).
+    auto real = workshopCacheFromFolder(kWorkshop, L"2026.10.3.1");
+    CHECK(real.count(L"2824688072") && real[L"2824688072"].name == L"CalamityMod", L"CalamityMod en el Workshop");
+}
+
+// Solo lectura: el perfil Principal real.
+TEST(mods_list_real_principal_readonly) {
+    std::string before = readFile(mainModsDir() / L"enabled.json");
+    Config cfg = loadConfig();
+    auto profiles = defaultModProfiles(cfg);
+    CHECK(!profiles.empty() && profiles[0].modsDir == mainModsDir() && profiles[0].workshopDir &&
+              !profiles[0].saveDir,
+          L"Principal");
+    if (profiles.empty()) return;
+    auto list = listInstalledMods(profiles[0], installedTmlVersion(cfg.tmlPath), steamWorkshopDir(cfg));
+    auto cal = findInstalled(list, L"CalamityMod");
+    CHECK(cal && cal->source == ModSource::Workshop && cal->workshopId == L"2824688072", L"CalamityMod");
+    auto cdt = findInstalled(list, L"ColoredDamageTypes");
+    CHECK(cdt && cdt->source == ModSource::Local && cdt->displayName == L"Colored Damage Types", L"ColoredDamageTypes");
+    size_t enabled = 0;
+    for (auto& m : list) enabled += m.enabled;
+    CHECK(enabled == readEnabledJson(mainModsDir() / L"enabled.json").size(), std::to_wstring(enabled));
+    CHECK(readFile(mainModsDir() / L"enabled.json") == before, L"listar no debe tocar enabled.json");
+}
+
+// Descarga real pequena (~160 KB) con SteamCMD, instalada solo en una carpeta temporal.
+TEST(mods_install_workshop_live) {
+    fs::path base = selfTestTempDir(L"mods_install_live");
+    ModProfile p{L"Prueba", base / L"inst" / L"Mods", std::nullopt, base / L"inst"};
+    fs::path cache = base / L"workshop.json";
+    std::wstring err;
+    double last = -1;
+    auto r = installWorkshopItem(L"2562997415", p, installedTmlVersion(kTml), cache,
+                                 [&](double f, const std::wstring&) { last = f; }, &err);
+    CHECK(r.has_value(), L"instalar: " + err);
+    if (!r) return;
+    CHECK(fs::exists(p.modsDir / (r->name + L".tmod")), r->name);
+    auto names = readEnabledJson(p.modsDir / L"enabled.json");
+    CHECK(names.size() == 1 && names[0] == r->name, L"activado");
+    auto c = loadWorkshopCache(cache);
+    CHECK(c.count(L"2562997415") && c[L"2562997415"].name == r->name, L"recordado en la cache");
+    CHECK(last >= 0.99, L"progreso");
+    CHECK(!installWorkshopItem(L"12a", p, L"", cache, nullptr, &err) && !err.empty(), L"id invalido");
+}
