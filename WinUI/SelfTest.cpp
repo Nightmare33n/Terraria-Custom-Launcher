@@ -1722,3 +1722,23 @@ TEST(mods_list_real_principal_readonly) {
     CHECK(enabled == readEnabledJson(mainModsDir() / L"enabled.json").size(), std::to_wstring(enabled));
     CHECK(readFile(mainModsDir() / L"enabled.json") == before, L"listar no debe tocar enabled.json");
 }
+
+// Descarga real pequena (~160 KB) con SteamCMD, instalada solo en una carpeta temporal.
+TEST(mods_install_workshop_live) {
+    fs::path base = selfTestTempDir(L"mods_install_live");
+    ModProfile p{L"Prueba", base / L"inst" / L"Mods", std::nullopt, base / L"inst"};
+    fs::path cache = base / L"workshop.json";
+    std::wstring err;
+    double last = -1;
+    auto r = installWorkshopItem(L"2562997415", p, installedTmlVersion(kTml), cache,
+                                 [&](double f, const std::wstring&) { last = f; }, &err);
+    CHECK(r.has_value(), L"instalar: " + err);
+    if (!r) return;
+    CHECK(fs::exists(p.modsDir / (r->name + L".tmod")), r->name);
+    auto names = readEnabledJson(p.modsDir / L"enabled.json");
+    CHECK(names.size() == 1 && names[0] == r->name, L"activado");
+    auto c = loadWorkshopCache(cache);
+    CHECK(c.count(L"2562997415") && c[L"2562997415"].name == r->name, L"recordado en la cache");
+    CHECK(last >= 0.99, L"progreso");
+    CHECK(!installWorkshopItem(L"12a", p, L"", cache, nullptr, &err) && !err.empty(), L"id invalido");
+}
