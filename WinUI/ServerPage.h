@@ -546,8 +546,10 @@ struct ServerPage {
 
     void startWith(ServerOptions opts) {
         if (profile) {
-            opts.saveDir = profile->dir;
-            if (profile->incomplete)
+            // Instancia con servidor propio: Servidor (sus mods + union a los mundos del cliente).
+            if (hasServerSide(*profile)) ensureServerWorldsLink(*profile);
+            opts.saveDir = hostSaveDir(*profile);
+            if (profile->incomplete && !hasServerSide(*profile))
                 log(tr("srv.missingmods") + joinNames(profile->missingMods) + tr("srv.userepair"));
         }
         runningSaveDir = opts.saveDir;
@@ -808,6 +810,7 @@ struct ServerPage {
         return out;
     }
 
+    // Instancia con servidor propio: los mismos mundos que ve Servidor\Worlds (union), por su ruta real.
     fs::path profileWorldsDir() const { return profile ? profile->dir / L"Worlds" : worldsDir(); }
 
     void refreshProfiles() {
@@ -817,7 +820,9 @@ struct ServerPage {
         profileBox.Items().Append(box_value(tr("srv.myprofile")));
         int select = 0;
         for (size_t i = 0; i < instances.size(); i++) {
-            profileBox.Items().Append(box_value(instances[i].name + (instances[i].incomplete ? tr("srv.incomplete") : L"")));
+            bool own = hasServerSide(instances[i]);
+            profileBox.Items().Append(box_value(instances[i].name + (own ? tr("inst.srvtag") : L"") +
+                                                (instances[i].incomplete && !own ? tr("srv.incomplete") : L"")));
             if (profile && instances[i].dir == profile->dir) {
                 select = (int)i + 1;
                 profile = instances[i];  // datos al dia (p. ej. tras Reparar o Actualizar)
@@ -942,7 +947,10 @@ struct ServerPage {
     bool serverRunning() const { return server.running(); }
     // Encendido o todavia terminando (restaurando enabled.json, etc.).
     bool active() const { return server.running() || state != State::Stopped; }
-    bool hosting(const fs::path& saveDir) const { return server.running() && runningSaveDir && *runningSaveDir == saveDir; }
+    // saveDir: carpeta de la instancia (cuenta tambien su lado Servidor).
+    bool hosting(const fs::path& saveDir) const {
+        return server.running() && runningSaveDir && saveDirBelongsTo(*runningSaveDir, saveDir);
+    }
 
     // Guarda y cierra el servidor; luego ejecuta fn (en el hilo de la interfaz).
     void requestStopThen(std::function<void()> fn) {

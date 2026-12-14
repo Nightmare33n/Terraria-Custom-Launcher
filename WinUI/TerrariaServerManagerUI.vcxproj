@@ -125,6 +125,7 @@
     <ClInclude Include="SteamLocate.h" />
     <ClInclude Include="Sharing.h" />
     <ClInclude Include="SharePanel.h" />
+    <ClInclude Include="Junction.h" />
     <None Include="StringTable.inl" />
   </ItemGroup>
   <ItemGroup>
@@ -184,6 +185,9 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Sharing.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Junction.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
   </ItemGroup>

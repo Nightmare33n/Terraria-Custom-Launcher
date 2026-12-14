@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "Junction.h"
 #include "Pack.h"
 
 namespace fs = std::filesystem;
@@ -50,3 +51,28 @@ bool instanceInUse(const Instance& inst);
 
 // Vuelve a empaquetar una instancia como .tmpack (mismos mods incrustados y referencias al Workshop).
 bool exportInstance(const Instance& inst, const fs::path& outFile, std::wstring* error);
+
+// ---------------------------------------------------------------- lado servidor (feat/instancias)
+// <inst>\Servidor: Mods (+ enabled.json) y ModConfigs propios del servidor; Worlds es una union NTFS
+// a <inst>\Worlds (los mundos se comparten con el cliente de la instancia, sin copias). Sin Players.
+fs::path serverSaveDir(const Instance& inst);
+bool hasServerSide(const Instance& inst);
+// Crea el lado servidor. copyClientMods: parte de los Mods/enabled.json/ModConfigs del cliente.
+bool createServerSide(const Instance& inst, bool copyClientMods, std::wstring* error);
+// Rehace la union Servidor\Worlds si falta o apunta a otro sitio (p. ej. se movio la carpeta).
+bool ensureServerWorldsLink(const Instance& inst);
+// -tmlsavedirectory para hostear: Servidor si existe; si no, la carpeta del cliente (como antes).
+fs::path hostSaveDir(const Instance& inst);
+// true si un servidor con -tmlsavedirectory saveDir usa la instancia instDir (cliente o Servidor).
+bool saveDirBelongsTo(const fs::path& saveDir, const fs::path& instDir);
+// Guardas puras: true solo para <root>\<instancia> / <root>\<instancia>\Servidor.
+bool isInstanceFolderIn(const fs::path& dir, const fs::path& root);
+bool isServerSideFolder(const fs::path& dir, const fs::path& root);
+// Borra solo el lado servidor; nunca entra en la union de mundos. root: carpeta Instancias (inyectable).
+bool deleteServerSide(const Instance& inst, const fs::path& root);
+bool deleteServerSide(const Instance& inst);
+bool deleteInstance(const Instance& inst, const fs::path& root);
+// Personajes (.plr) de una carpeta de guardado (Principal o instancia).
+std::vector<fs::path> playersIn(const fs::path& saveDir);
+// Cantidad de .tmod en una carpeta Mods.
+size_t countModsIn(const fs::path& modsDir);

@@ -69,9 +69,7 @@ static std::optional<Instance> loadInstance(const fs::path& dir) {
     inst.name = m->name;
     inst.dir = dir;
     inst.manifest = *m;
-    for (auto it = fs::recursive_directory_iterator(dir, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
-        if (it->is_regular_file(ec)) inst.sizeBytes += it->file_size(ec);
-    ec.clear();
+    inst.sizeBytes = treeSizeNoFollow(dir);  // sin contar dos veces los mundos (union Servidor\Worlds)
     JsonObject st;
     if (JsonObject::TryParse(readText(dir / L"estado.json"), st)) try {
         if (st.HasKey(L"incomplete")) inst.incomplete = st.GetNamedBoolean(L"incomplete", false);
@@ -196,7 +194,7 @@ std::optional<ImportReport> importPack(const fs::path& tmpack, std::optional<Exi
         dir = instancesDir() / (safeFolderName(m->name) + L" " + std::to_wstring(n));
     }
     // Restos de una importacion cortada (sin pack.json): no es una instancia, se limpia.
-    if (fs::exists(dir, ec) && !fs::exists(dir / L"pack.json", ec)) fs::remove_all(dir, ec);
+    if (fs::exists(dir, ec) && !fs::exists(dir / L"pack.json", ec)) removeTreeNoFollow(dir);
     if (fs::exists(dir, ec)) {
         if (!existing) {
             fs::remove_all(extract, ec);
@@ -207,7 +205,7 @@ std::optional<ImportReport> importPack(const fs::path& tmpack, std::optional<Exi
             return fail(L"EN_USO");
         }
         if (*existing == ExistingAction::Replace) {
-            fs::remove_all(dir, ec);
+            removeTreeNoFollow(dir);  // nunca a traves de la union Servidor\Worlds
         } else {
             fs::remove_all(dir / L"Mods", ec);
             fs::remove_all(dir / L"ModConfigs", ec);
@@ -297,14 +295,7 @@ ImportReport repairInstance(const Instance& inst, Progress progress) {
 
 // ---------------------------------------------------------------- personajes / borrar
 
-std::vector<fs::path> mainPlayers() {
-    std::vector<fs::path> list;
-    std::error_code ec;
-    for (auto& e : fs::directory_iterator(mainSaveDir() / L"Players", ec))
-        if (e.is_regular_file() && e.path().extension() == L".plr") list.push_back(e.path());
-    std::sort(list.begin(), list.end());
-    return list;
-}
+std::vector<fs::path> mainPlayers() { return playersIn(mainSaveDir()); }
 
 // Si ya hay una copia en la instancia (con progreso del modpack), se guarda como <archivo>.bak-<fecha>.
 static bool copyKeepingOld(const fs::path& src, const fs::path& dst) {
@@ -363,35 +354,162 @@ bool exportInstance(const Instance& inst, const fs::path& outFile, std::wstring*
 }
 
 bool instanceInUse(const Instance& inst) {
-    std::error_code ec;
-    for (auto it = fs::recursive_directory_iterator(inst.dir, ec); !ec && it != fs::recursive_directory_iterator();
-         it.increment(ec)) {
-        if (!it->is_regular_file(ec)) continue;
-        HANDLE h = CreateFileW(it->path().c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    bool used = false;
+    forEachFileNoFollow(inst.dir, [&](const fs::path& p) {
+        HANDLE h = CreateFileW(p.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
         if (h == INVALID_HANDLE_VALUE) {
             DWORD e = GetLastError();
-            if (e == ERROR_SHARING_VIOLATION || e == ERROR_LOCK_VIOLATION) return true;
-            continue;
+            used = e == ERROR_SHARING_VIOLATION || e == ERROR_LOCK_VIOLATION;
+            return !used;
         }
         CloseHandle(h);
-    }
-    return false;
+        return true;
+    });
+    return used;
 }
 
-bool isInstanceFolder(const fs::path& dir) {
-    if (dir.empty()) return false;
+bool isInstanceFolder(const fs::path& dir) { return isInstanceFolderIn(dir, instancesDir()); }
+
+bool deleteInstance(const Instance& inst) { return deleteInstance(inst, instancesDir()); }
+
+// ---------------------------------------------------------------- lado servidor (feat/instancias)
+
+fs::path serverSaveDir(const Instance& inst) { return inst.dir / L"Servidor"; }
+
+bool hasServerSide(const Instance& inst) {
+    std::error_code ec;
+    return !isReparsePoint(serverSaveDir(inst)) && fs::is_directory(serverSaveDir(inst) / L"Mods", ec);
+}
+
+fs::path hostSaveDir(const Instance& inst) { return hasServerSide(inst) ? serverSaveDir(inst) : inst.dir; }
+
+bool createServerSide(const Instance& inst, bool copyClientMods, std::wstring* error) {
+    auto fail = [&](const std::wstring& e) {
+        if (error) *error = e;
+        return false;
+    };
+    std::error_code ec;
+    fs::path srv = serverSaveDir(inst);
+    if (isReparsePoint(srv) || fs::exists(srv, ec)) return fail(tr("inst.err.exists"));
+    fs::create_directories(inst.dir / L"Worlds", ec);
+    fs::create_directories(srv / L"Mods", ec);
+    fs::create_directories(srv / L"ModConfigs", ec);
+    if (!fs::is_directory(srv / L"Mods", ec) || !fs::is_directory(inst.dir / L"Worlds", ec)) {
+        removeTreeNoFollow(srv);
+        return fail(tr("lg.mkdirfail") + srv.wstring());
+    }
+    if (copyClientMods) {
+        bool ok = true;
+        for (auto& e : fs::directory_iterator(inst.dir / L"Mods", ec)) {
+            std::error_code ec2;
+            if (!e.is_regular_file(ec2)) continue;
+            auto name = e.path().filename().wstring();
+            if (lower(e.path().extension().wstring()) != L".tmod" && lower(name) != L"enabled.json") continue;
+            fs::copy_file(e.path(), srv / L"Mods" / name, fs::copy_options::overwrite_existing, ec2);
+            if (ec2) ok = false;
+        }
+        ec.clear();
+        if (fs::is_directory(inst.dir / L"ModConfigs", ec))
+            fs::copy(inst.dir / L"ModConfigs", srv / L"ModConfigs",
+                     fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+        if (!ok || ec) {
+            removeTreeNoFollow(srv);
+            return fail(tr("inst.err.copy"));
+        }
+    }
+    if (!createJunction(srv / L"Worlds", inst.dir / L"Worlds")) {
+        removeTreeNoFollow(srv);
+        return fail(tr("inst.err.junction"));
+    }
+    return true;
+}
+
+bool ensureServerWorldsLink(const Instance& inst) {
+    if (!hasServerSide(inst)) return false;
+    std::error_code ec;
+    fs::path link = serverSaveDir(inst) / L"Worlds";
+    fs::path want = inst.dir / L"Worlds";
+    fs::create_directories(want, ec);
+    if (auto t = junctionTarget(link)) {
+        if (fs::equivalent(*t, want, ec) && !ec) return true;
+        if (!removeJunction(link)) return false;  // apuntaba a otro sitio: solo se quita la union
+    } else if (isReparsePoint(link)) {
+        return false;  // otro tipo de enlace: no se toca
+    }
+    // Una carpeta real con contenido no se pisa (createJunction se niega).
+    return createJunction(link, want);
+}
+
+bool saveDirBelongsTo(const fs::path& saveDir, const fs::path& instDir) {
+    if (saveDir.empty() || instDir.empty()) return false;
+    std::wstring s = lower(saveDir.lexically_normal().wstring());
+    std::wstring i = lower(instDir.lexically_normal().wstring());
+    while (s.size() > 3 && s.back() == L'\\') s.pop_back();
+    while (i.size() > 3 && i.back() == L'\\') i.pop_back();
+    return s == i || s == lower((fs::path(i) / L"Servidor").wstring());
+}
+
+bool isInstanceFolderIn(const fs::path& dir, const fs::path& root) {
+    if (dir.empty() || root.empty()) return false;
     std::error_code ec;
     fs::path canon = fs::weakly_canonical(dir, ec);
     if (ec) return false;
     std::wstring leaf = canon.filename().wstring();
     if (leaf.empty() || leaf == L"." || leaf == L"..") return false;
-    fs::path root = fs::weakly_canonical(instancesDir(), ec);
-    return !ec && canon.parent_path() == root;
+    fs::path r = fs::weakly_canonical(root, ec);
+    return !ec && !r.empty() && canon.parent_path() == r;
 }
 
-bool deleteInstance(const Instance& inst) {
-    if (!isInstanceFolder(inst.dir)) return false;
+bool isServerSideFolder(const fs::path& dir, const fs::path& root) {
+    if (dir.empty() || root.empty()) return false;
     std::error_code ec;
-    fs::remove_all(fs::weakly_canonical(inst.dir, ec), ec);
-    return !ec && !fs::exists(inst.dir, ec);
+    fs::path canon = fs::weakly_canonical(dir, ec);
+    if (ec || canon.filename() != L"Servidor") return false;
+    return isInstanceFolderIn(canon.parent_path(), root);
+}
+
+bool deleteServerSide(const Instance& inst, const fs::path& root) {
+    fs::path srv = serverSaveDir(inst).lexically_normal();
+    if (!isServerSideFolder(srv, root)) return false;
+    std::error_code ec;
+    if (!isReparsePoint(srv) && !fs::exists(srv, ec)) return true;
+    // Primero la union de mundos (solo el enlace: los mundos son del cliente).
+    fs::path worlds = srv / L"Worlds";
+    if (junctionTarget(worlds)) {
+        if (!removeJunction(worlds)) return false;
+    } else if (!isReparsePoint(worlds) && fs::is_directory(worlds, ec) && !fs::is_empty(worlds, ec)) {
+        return false;  // carpeta real con mundos propios del servidor: no se pierden sin querer
+    }
+    return removeTreeNoFollow(srv);
+}
+
+bool deleteServerSide(const Instance& inst) { return deleteServerSide(inst, instancesDir()); }
+
+bool deleteInstance(const Instance& inst, const fs::path& root) {
+    if (!isInstanceFolderIn(inst.dir, root)) return false;
+    // Ruta tal cual (sin resolver enlaces): si fuera una union, solo se quita el enlace.
+    fs::path dir = inst.dir.lexically_normal();
+    std::error_code ec;
+    return removeTreeNoFollow(dir) && !fs::exists(dir, ec) && !isReparsePoint(dir);
+}
+
+std::vector<fs::path> playersIn(const fs::path& saveDir) {
+    std::vector<fs::path> list;
+    std::error_code ec;
+    for (auto& e : fs::directory_iterator(saveDir / L"Players", ec)) {
+        std::error_code ec2;
+        if (e.is_regular_file(ec2) && lower(e.path().extension().wstring()) == L".plr") list.push_back(e.path());
+    }
+    std::sort(list.begin(), list.end());
+    return list;
+}
+
+size_t countModsIn(const fs::path& modsDir) {
+    size_t n = 0;
+    std::error_code ec;
+    for (auto& e : fs::directory_iterator(modsDir, ec)) {
+        std::error_code ec2;
+        if (e.is_regular_file(ec2) && lower(e.path().extension().wstring()) == L".tmod") n++;
+    }
+    return n;
 }
