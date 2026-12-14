@@ -86,6 +86,8 @@ struct ModpacksPage {
         TextBlock sub;
         sub.Text(tr("inst.subtitle"));
         sub.Opacity(0.7);
+        sub.TextWrapping(TextWrapping::Wrap);
+        sub.Margin(ThicknessHelper::FromLengths(0, 0, 12, 0));
         titles.Children().Append(title);
         titles.Children().Append(sub);
         top.Children().Append(titles);

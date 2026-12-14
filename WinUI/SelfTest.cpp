@@ -2051,3 +2051,33 @@ TEST(mods_install_workshop_live) {
     CHECK(last >= 0.99, L"progreso");
     CHECK(!installWorkshopItem(L"12a", p, L"", cache, nullptr, &err) && !err.empty(), L"id invalido");
 }
+
+TEST(mods_workshop_filters_path) {
+    const std::wstring base = L"/workshop/browse/?appid=1281930";
+    WorkshopQuery q;  // por defecto: populares de la semana, solo 1.4.4
+    CHECK(workshopBrowsePath(q) == base + L"&browsesort=trend&days=7&section=readytouseitems&requiredtags%5B%5D=1.4.4",
+          workshopBrowsePath(q));
+    q.text = L"calamity mod";
+    q.sort = L"relevance";
+    q.category = L"quality of life";
+    q.side = L"Client";
+    q.only144 = false;
+    q.page = 2;
+    CHECK(workshopBrowsePath(q) == base + L"&searchtext=calamity%20mod&browsesort=textsearch&section=readytouseitems"
+                                          L"&requiredtags%5B%5D=quality%20of%20life&requiredtags%5B%5D=Client&p=2",
+          workshopBrowsePath(q));
+    WorkshopQuery r;
+    r.sort = L"relevance";  // relevancia sin texto = populares
+    r.days = 30;
+    r.only144 = false;
+    CHECK(workshopBrowsePath(r) == base + L"&browsesort=trend&days=30&section=readytouseitems", workshopBrowsePath(r));
+    WorkshopQuery m;
+    m.sort = L"mostrecent";
+    m.only144 = false;
+    m.text = L"  ";
+    CHECK(workshopBrowsePath(m) == base + L"&browsesort=mostrecent&section=readytouseitems", workshopBrowsePath(m));
+    WorkshopQuery bad;
+    bad.sort = L"x&y";  // orden desconocido: populares
+    bad.only144 = false;
+    CHECK(workshopBrowsePath(bad) == base + L"&browsesort=trend&days=7&section=readytouseitems", workshopBrowsePath(bad));
+}

@@ -35,6 +35,13 @@ struct ModsPage {
     GridView results{nullptr};
     TextBlock exploreInfo{nullptr};
     ProgressRing searchRing{nullptr};
+    // Filtros de Explorar.
+    ComboBox sortBox{nullptr}, daysBox{nullptr}, categoryBox{nullptr}, sideBox{nullptr};
+    CheckBox compatBox{nullptr};
+    Button moreButton{nullptr};
+    StackPanel daysPanel{nullptr};
+    WorkshopQuery lastQuery;
+    bool filtersReady = false;
 
     std::vector<ModProfile> profiles;
     fs::path selectedModsDir;  // para conservar la seleccion al recargar
@@ -223,11 +230,18 @@ struct ModsPage {
         searchBox.PlaceholderText(tr("mods.search.placeholder"));
         auto bSearch = makeButton(L"", tr("mods.search"), [this] { search(std::wstring(searchBox.Text())); }, true);
         auto bPopular = makeButton(L"", tr("mods.popular"), [this] {
+            filtersReady = false;
             searchBox.Text(L"");
+            sortBox.SelectedIndex(1);  // populares
+            filtersReady = true;
             search(L"");
         });
         onEnter(searchBox, [this] { search(std::wstring(searchBox.Text())); });
-        g.Children().Append(inputRow(searchBox, {bSearch, bPopular}));
+        StackPanel top;
+        top.Spacing(8);
+        top.Children().Append(inputRow(searchBox, {bSearch, bPopular}));
+        top.Children().Append(buildFilters());
+        g.Children().Append(top);
 
         StackPanel info;
         info.Orientation(Orientation::Horizontal);
@@ -249,9 +263,140 @@ struct ModsPage {
 
         results = GridView();
         results.SelectionMode(ListViewSelectionMode::None);
+        moreButton = makeButton(L"\uE74B", tr("mods.more"), [this] { loadMore(); });
+        moreButton.HorizontalAlignment(HorizontalAlignment::Center);
+        moreButton.Margin(ThicknessHelper::FromLengths(0, 8, 0, 8));
+        moreButton.Visibility(Visibility::Collapsed);
+        results.Footer(moreButton);
         Grid::SetRow(results, 2);
         g.Children().Append(results);
         return g;
+    }
+
+    // Opciones de los filtros: valor para el Workshop + clave de texto.
+    struct Opt {
+        std::wstring value;
+        const char* key;
+    };
+    static const std::vector<Opt>& sortOpts() {
+        static const std::vector<Opt> v = {{L"relevance", "mods.sort.relevance"}, {L"trend", "mods.sort.trend"},
+                                           {L"totaluniquesubscribers", "mods.sort.subs"},
+                                           {L"mostrecent", "mods.sort.recent"}, {L"lastupdated", "mods.sort.updated"}};
+        return v;
+    }
+    static const std::vector<Opt>& daysOpts() {
+        static const std::vector<Opt> v = {{L"1", "mods.days.1"},   {L"7", "mods.days.7"},     {L"30", "mods.days.30"},
+                                           {L"90", "mods.days.90"}, {L"365", "mods.days.365"}, {L"-1", "mods.days.all"}};
+        return v;
+    }
+    static const std::vector<Opt>& categoryOpts() {
+        static const std::vector<Opt> v = {{L"", "mods.cat.all"},
+                                           {L"new content", "mods.cat.content"},
+                                           {L"quality of life", "mods.cat.qol"},
+                                           {L"Gameplay Tweaks", "mods.cat.gameplay"},
+                                           {L"Visual Tweaks", "mods.cat.visual"},
+                                           {L"Audio Tweaks", "mods.cat.audio"},
+                                           {L"Utilities", "mods.cat.utilities"},
+                                           {L"Library", "mods.cat.library"},
+                                           {L"Custom World Gen", "mods.cat.worldgen"},
+                                           {L"Translation", "mods.cat.translation"}};
+        return v;
+    }
+    static const std::vector<Opt>& sideOpts() {
+        static const std::vector<Opt> v = {{L"", "mods.side.all"},
+                                           {L"Both", "mods.side.both"},
+                                           {L"Client", "mods.side.client"},
+                                           {L"Server", "mods.side.server"},
+                                           {L"NoSync", "mods.side.nosync"}};
+        return v;
+    }
+
+    static ComboBox optionBox(const std::vector<Opt>& opts, int selected) {
+        ComboBox c;
+        for (auto& o : opts) c.Items().Append(box_value(tr(o.key)));
+        c.SelectedIndex(selected);
+        c.MinWidth(150);
+        return c;
+    }
+
+    static StackPanel labeled(const std::wstring& label, UIElement const& control) {
+        StackPanel p;
+        p.Spacing(2);
+        TextBlock t;
+        t.Text(label);
+        t.FontSize(12);
+        t.Opacity(0.7);
+        p.Children().Append(t);
+        p.Children().Append(control);
+        return p;
+    }
+
+    UIElement buildFilters() {
+        sortBox = optionBox(sortOpts(), 0);
+        daysBox = optionBox(daysOpts(), 1);
+        categoryBox = optionBox(categoryOpts(), 0);
+        sideBox = optionBox(sideOpts(), 0);
+        compatBox = CheckBox();
+        compatBox.Content(box_value(tr("mods.only144")));
+        compatBox.IsChecked(true);
+        compatBox.VerticalAlignment(VerticalAlignment::Bottom);
+        auto changed = [this](auto&&...) {
+            updateDaysVisibility();
+            if (filtersReady) search(std::wstring(searchBox.Text()));
+        };
+        sortBox.SelectionChanged(changed);
+        daysBox.SelectionChanged(changed);
+        categoryBox.SelectionChanged(changed);
+        sideBox.SelectionChanged(changed);
+        compatBox.Checked(changed);
+        compatBox.Unchecked(changed);
+        searchBox.TextChanged([this](auto&&...) { updateDaysVisibility(); });
+
+        StackPanel row;
+        row.Orientation(Orientation::Horizontal);
+        row.Spacing(12);
+        row.Children().Append(labeled(tr("mods.f.sort"), sortBox));
+        daysPanel = labeled(tr("mods.f.days"), daysBox);
+        row.Children().Append(daysPanel);
+        row.Children().Append(labeled(tr("mods.f.category"), categoryBox));
+        row.Children().Append(labeled(tr("mods.f.side"), sideBox));
+        row.Children().Append(compatBox);
+        ScrollViewer sv;
+        sv.HorizontalScrollBarVisibility(ScrollBarVisibility::Auto);
+        sv.VerticalScrollBarVisibility(ScrollBarVisibility::Disabled);
+        sv.HorizontalScrollMode(ScrollMode::Auto);
+        sv.Content(row);
+        filtersReady = true;
+        updateDaysVisibility();
+        return sv;
+    }
+
+    static std::wstring optValue(const std::vector<Opt>& opts, ComboBox const& box) {
+        int i = box ? box.SelectedIndex() : -1;
+        return i >= 0 && i < (int)opts.size() ? opts[i].value : opts[0].value;
+    }
+
+    // El periodo solo aplica a "populares" (o relevancia sin texto, que el Workshop trata igual).
+    void updateDaysVisibility() {
+        if (!daysPanel || !sortBox) return;
+        auto sort = optValue(sortOpts(), sortBox);
+        bool trend = sort == L"trend" || (sort == L"relevance" && trim(std::wstring(searchBox.Text())).empty());
+        daysPanel.Visibility(trend ? Visibility::Visible : Visibility::Collapsed);
+    }
+
+    WorkshopQuery queryFromFilters(const std::wstring& text) {
+        WorkshopQuery q;
+        q.text = text;
+        q.sort = optValue(sortOpts(), sortBox);
+        try {
+            q.days = std::stoi(optValue(daysOpts(), daysBox));
+        } catch (...) {
+            q.days = 7;
+        }
+        q.category = optValue(categoryOpts(), categoryBox);
+        q.side = optValue(sideOpts(), sideBox);
+        q.only144 = compatBox ? compatBox.IsChecked().Value() : true;
+        return q;
     }
 
     // ------------------------------------------------------------ estado
@@ -607,34 +752,52 @@ struct ModsPage {
 
     // ------------------------------------------------------------ explorar
 
-    void search(const std::wstring& query) {
+    void search(const std::wstring& query) { runSearch(queryFromFilters(query), false); }
+
+    void loadMore() {
+        WorkshopQuery q = lastQuery;
+        q.page += 1;
+        runSearch(q, true);
+    }
+
+    void runSearch(const WorkshopQuery& wq, bool append) {
         uint64_t gen = ++searchGeneration;
+        lastQuery = wq;
+        std::wstring query = wq.text;
         searchRing.IsActive(true);
+        if (moreButton) moreButton.IsEnabled(false);
         exploreInfo.Text(tr("mods.searching"));
         bool needIds = knownIds.empty();
         fs::path ref = refWorkshop;
         std::wstring v = tml;
         runInBackground(
-            [this, gen, query, needIds, ref, v] {
+            [this, gen, query, wq, append, needIds, ref, v] {
                 WorkshopCache ids;
                 if (needIds) {
                     ids = workshopCacheFromFolder(ref, v);
                     for (auto& kv : loadWorkshopCache(workshopCachePath())) ids[kv.first] = kv.second;
                 }
                 std::wstring err;
-                auto items = fetchWorkshopSearch(query, &err);
-                ui([this, gen, query, items, err, ids] {
+                auto items = fetchWorkshopSearch(wq, &err);
+                ui([this, gen, query, append, items, err, ids] {
                     if (gen != searchGeneration) return;
                     for (auto& kv : ids) knownIds.emplace(kv.first, kv.second);
                     searchRing.IsActive(false);
+                    if (moreButton) moreButton.IsEnabled(true);
                     if (!items) {
                         exploreInfo.Text(tr("mods.searchfail") + L": " + err);
                         return;
                     }
-                    lastResults = *items;
+                    if (!append) lastResults.clear();
+                    std::set<std::wstring> seen;
+                    for (auto& r : lastResults) seen.insert(r.id);
+                    for (auto& r : *items)
+                        if (seen.insert(r.id).second) lastResults.push_back(r);
+                    // El Workshop da 30 por pagina: si llego una pagina llena, puede haber mas.
+                    if (moreButton) moreButton.Visibility(items->size() >= 30 ? Visibility::Visible : Visibility::Collapsed);
                     std::wstring q = trim(query);
                     if (lastResults.empty()) exploreInfo.Text(tr("mods.noresults"));
-                    else if (q.empty()) exploreInfo.Text(tr("mods.popularinfo"));
+                    else if (q.empty()) exploreInfo.Text(trf("mods.showing", {std::to_wstring(lastResults.size())}));
                     else exploreInfo.Text(trf("mods.results", {std::to_wstring(lastResults.size()), q}));
                     refreshResultCards();
                 });
@@ -643,6 +806,7 @@ struct ModsPage {
                 ui([this, gen, e] {
                     if (gen != searchGeneration) return;
                     searchRing.IsActive(false);
+                    if (moreButton) moreButton.IsEnabled(true);
                     exploreInfo.Text(tr("mods.searchfail") + L": " + e);
                 });
             });
@@ -672,20 +836,21 @@ struct ModsPage {
 
     UIElement resultCard(const WorkshopItem& it) {
         StackPanel p;
-        p.Width(232);
+        p.Width(200);
         p.Spacing(6);
         Border pic;
-        pic.Height(130);
+        pic.Width(200);
+        pic.Height(200);  // las miniaturas del Workshop son cuadradas: sin recorte
         pic.CornerRadius(CornerRadiusHelper::FromUniformRadius(6));
         if (auto br = resource<Media::Brush>(L"ControlFillColorSecondaryBrush")) pic.Background(br);
         if (!it.previewUrl.empty()) {
             try {
                 Image img;
-                img.Stretch(Media::Stretch::UniformToFill);
+                img.Stretch(Media::Stretch::Uniform);
                 img.HorizontalAlignment(HorizontalAlignment::Center);
                 img.VerticalAlignment(VerticalAlignment::Center);
                 Media::Imaging::BitmapImage bmp;
-                bmp.DecodePixelWidth(232);
+                bmp.DecodePixelWidth(400);
                 bmp.UriSource(winrt::Windows::Foundation::Uri(it.previewUrl));
                 img.Source(bmp);
                 pic.Child(img);

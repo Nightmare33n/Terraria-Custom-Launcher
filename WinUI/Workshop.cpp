@@ -164,12 +164,16 @@ std::vector<WorkshopItem> parseWorkshopSearch(const std::string& html) {
     return items;
 }
 
-std::wstring workshopBrowsePath(const std::wstring& query) {
-    std::wstring base = L"/workshop/browse/?appid=1281930";
-    size_t a = query.find_first_not_of(L" \t\r\n");
-    if (a == std::wstring::npos) return base + L"&browsesort=trend&section=readytouseitems";
-    size_t b = query.find_last_not_of(L" \t\r\n");
-    std::string utf8 = winrt::to_string(query.substr(a, b - a + 1));
+static std::wstring trimSpaces(const std::wstring& t) {
+    size_t a = t.find_first_not_of(L" \t\r\n");
+    if (a == std::wstring::npos) return L"";
+    size_t b = t.find_last_not_of(L" \t\r\n");
+    return t.substr(a, b - a + 1);
+}
+
+// Codifica para la URL (UTF-8, todo lo que no sea letra/numero/-_.~ va como %XX).
+static std::wstring urlEncode(const std::wstring& text) {
+    std::string utf8 = winrt::to_string(text);
     std::wstring enc;
     for (unsigned char c : utf8) {
         if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
@@ -180,10 +184,49 @@ std::wstring workshopBrowsePath(const std::wstring& query) {
             enc += buf;
         }
     }
-    return base + L"&searchtext=" + enc + L"&browsesort=textsearch&section=readytouseitems";
+    return enc;
+}
+
+std::wstring workshopBrowsePath(const std::wstring& query) {
+    std::wstring base = L"/workshop/browse/?appid=1281930";
+    std::wstring t = trimSpaces(query);
+    if (t.empty()) return base + L"&browsesort=trend&section=readytouseitems";
+    return base + L"&searchtext=" + urlEncode(t) + L"&browsesort=textsearch&section=readytouseitems";
+}
+
+std::wstring workshopBrowsePath(const WorkshopQuery& q) {
+    std::wstring path = L"/workshop/browse/?appid=1281930";
+    std::wstring text = trimSpaces(q.text);
+    if (!text.empty()) path += L"&searchtext=" + urlEncode(text);
+    std::wstring sort = q.sort;
+    if (sort != L"relevance" && sort != L"trend" && sort != L"totaluniquesubscribers" && sort != L"mostrecent" &&
+        sort != L"lastupdated")
+        sort = L"trend";
+    if (sort == L"relevance") sort = text.empty() ? L"trend" : L"textsearch";  // relevancia necesita texto
+    path += L"&browsesort=" + sort;
+    if (sort == L"trend") path += L"&days=" + std::to_wstring(q.days);
+    path += L"&section=readytouseitems";
+    auto tag = [&](const std::wstring& t) {
+        if (!t.empty()) path += L"&requiredtags%5B%5D=" + urlEncode(t);
+    };
+    tag(q.category);
+    tag(q.side);
+    if (q.only144) tag(L"1.4.4");
+    if (q.page > 1) path += L"&p=" + std::to_wstring(q.page);
+    return path;
+}
+
+static std::optional<std::vector<WorkshopItem>> fetchWorkshopPath(const std::wstring& path, std::wstring* error);
+
+std::optional<std::vector<WorkshopItem>> fetchWorkshopSearch(const WorkshopQuery& q, std::wstring* error) {
+    return fetchWorkshopPath(workshopBrowsePath(q), error);
 }
 
 std::optional<std::vector<WorkshopItem>> fetchWorkshopSearch(const std::wstring& query, std::wstring* error) {
+    return fetchWorkshopPath(workshopBrowsePath(query), error);
+}
+
+static std::optional<std::vector<WorkshopItem>> fetchWorkshopPath(const std::wstring& path, std::wstring* error) {
     auto fail = [&](const std::wstring& e) -> std::optional<std::vector<WorkshopItem>> {
         if (error) *error = e;
         return std::nullopt;
@@ -194,7 +237,6 @@ std::optional<std::vector<WorkshopItem>> fetchWorkshopSearch(const std::wstring&
     if (!session) return fail(tr("mods.err.net"));
     WinHttpSetTimeouts(session, 8000, 8000, 15000, 15000);
     HINTERNET conn = WinHttpConnect(session, L"steamcommunity.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
-    std::wstring path = workshopBrowsePath(query);
     HINTERNET req = conn ? WinHttpOpenRequest(conn, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER,
                                               WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)
                          : nullptr;

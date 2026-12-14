@@ -20,5 +20,18 @@ std::vector<WorkshopItem> parseWorkshopSearch(const std::string& html);
 // Ruta de steamcommunity.com: texto vacio = populares ("trend"); si no, busqueda por texto.
 std::wstring workshopBrowsePath(const std::wstring& query);
 
+// Filtros de la pagina "Explorar" del Workshop.
+struct WorkshopQuery {
+    std::wstring text;                 // vacio = sin busqueda por texto
+    std::wstring sort = L"trend";      // relevance | trend | totaluniquesubscribers | mostrecent | lastupdated
+    int days = 7;                      // solo para trend: 1, 7, 30, 90, 180, 365 o -1 (siempre)
+    std::wstring category;             // etiqueta del Workshop ("new content", "quality of life"...); vacio = todas
+    std::wstring side;                 // "Both" | "Client" | "Server" | "NoSync"; vacio = todos
+    bool only144 = true;               // solo mods para tModLoader 1.4.4 (los actuales)
+    int page = 1;
+};
+std::wstring workshopBrowsePath(const WorkshopQuery& q);
+
 // GET a steamcommunity.com (User-Agent generico, sin datos del usuario). nullopt + error si fallo.
 std::optional<std::vector<WorkshopItem>> fetchWorkshopSearch(const std::wstring& query, std::wstring* error);
+std::optional<std::vector<WorkshopItem>> fetchWorkshopSearch(const WorkshopQuery& q, std::wstring* error);

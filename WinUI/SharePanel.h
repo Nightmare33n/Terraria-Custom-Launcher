@@ -80,6 +80,7 @@ struct SharePanel {
         TextBlock l;
         l.Text(label);
         l.Opacity(0.75);
+        l.TextWrapping(TextWrapping::Wrap);  // etiquetas largas (ingles/japones) no se cortan
         l.VerticalAlignment(VerticalAlignment::Center);
         g.Children().Append(l);
         value = TextBlock();
