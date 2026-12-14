@@ -212,6 +212,14 @@ fs::path enabledJsonPath(const std::optional<fs::path>& saveDir) {
     return (saveDir ? *saveDir : worldsDir().parent_path()) / L"Mods" / L"enabled.json";
 }
 
+bool restoreEnabledIfChanged(const fs::path& enabledJson, std::string& before) {
+    if (before.empty()) return false;
+    std::string snap = std::move(before);
+    before.clear();
+    if (readFile(enabledJson) == snap) return false;
+    return writeFile(enabledJson, snap);
+}
+
 std::vector<fs::path> listWorlds() { return listWorldsIn(worldsDir()); }
 
 std::vector<fs::path> listWorldsIn(const fs::path& dir) {

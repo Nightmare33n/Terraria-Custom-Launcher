@@ -45,6 +45,9 @@ fs::path worldsDir();
 fs::path backupsDir();
 // enabled.json del juego normal o de una instancia (-tmlsavedirectory).
 fs::path enabledJsonPath(const std::optional<fs::path>& saveDir = std::nullopt);
+// Repone enabled.json a 'before' si cambio. Vacia 'before' para que no se vuelva a reponer
+// (los cambios posteriores son del usuario). true si lo repuso.
+bool restoreEnabledIfChanged(const fs::path& enabledJson, std::string& before);
 std::vector<fs::path> listWorlds();
 std::vector<fs::path> listWorldsIn(const fs::path& dir);
 std::wstring fileDate(const fs::path& p);

@@ -1329,3 +1329,22 @@ TEST(steam_fix_bad_tml_path) {
     std::wstring good = c.tmlPath;
     CHECK(!resolveTmlPath(c) && c.tmlPath == good, L"una ruta buena no se toca");
 }
+
+// Solo en una carpeta temporal: nunca el enabled.json real.
+TEST(fix_enabled_restore_once) {
+    fs::path f = selfTestTempDir(L"enabled-restore") / L"enabled.json";
+    std::string before = "[\"A\",\"B\"]";
+    writeFile(f, before);
+    std::string snap = before;
+    CHECK(!restoreEnabledIfChanged(f, snap), L"sin cambios no repone");
+    CHECK(snap.empty(), L"la foto se descarta tras revisar");
+    // tModLoader desactiva B al arrancar: se repone.
+    snap = before;
+    writeFile(f, "[\"A\"]");
+    CHECK(restoreEnabledIfChanged(f, snap), L"deberia reponer");
+    CHECK(readFile(f) == before, L"no repuso");
+    // Despues el usuario activa C en su juego: ya no se toca.
+    writeFile(f, "[\"A\",\"B\",\"C\"]");
+    CHECK(!restoreEnabledIfChanged(f, snap), L"no debe tocar cambios del usuario");
+    CHECK(readFile(f) == "[\"A\",\"B\",\"C\"]", L"borro el cambio del usuario");
+}

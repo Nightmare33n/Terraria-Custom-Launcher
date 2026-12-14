@@ -549,6 +549,9 @@ struct ServerPage {
         updatePlayers();
         server.onStarted = [this] {
             ui([this] {
+                // Lo que tModLoader cambio al cargar se repone ya; lo que el usuario cambie
+                // despues en su juego (activar/desactivar mods) se respeta al cerrar.
+                if (restoreEnabledIfChanged(enabledJsonPath(runningSaveDir), enabledBefore)) log(tr("srv.enabledrestored"));
                 setState(State::Ready);
                 log(tr("srv.readyjoin"));
             });
@@ -579,10 +582,8 @@ struct ServerPage {
         server.cleanup();
         players.clear();
         updatePlayers();
-        if (!enabledBefore.empty() && readFile(enabledJsonPath(runningSaveDir)) != enabledBefore) {
-            writeFile(enabledJsonPath(runningSaveDir), enabledBefore);
-            log(tr("srv.enabledrestored"));
-        }
+        // Solo si el servidor se cerro antes de terminar de cargar (si no, ya se reviso al quedar listo).
+        if (restoreEnabledIfChanged(enabledJsonPath(runningSaveDir), enabledBefore)) log(tr("srv.enabledrestored"));
         setState(State::Stopped);
         log(tr("srv.closed"));
         refreshWorlds();
