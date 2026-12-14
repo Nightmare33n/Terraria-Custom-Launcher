@@ -16,6 +16,7 @@
 #include "Strings.h"
 #include "Core.h"
 #include "Instances.h"
+#include "Sharing.h"
 #include "UiHelpers.h"
 
 // ---------------------------------------------------------------- ventana principal
@@ -40,6 +41,9 @@ struct ServerPage {
     bool loadingProfiles = false;
     std::function<void()> afterStop;         // al cerrarse el servidor (p. ej. salir de la app)
     std::function<void()> onServerStarting;  // p. ej. actualizar el DNS dinamico
+    Button btnRestart{nullptr};              // activo solo con el servidor listo
+    std::optional<ServerOptions> runningOpts;  // con que se arranco (para Reiniciar)
+    std::optional<Instance> runningProfile;
 
     std::vector<fs::path> worlds;
     Config cfg;
@@ -284,7 +288,8 @@ struct ServerPage {
         auto bNight = makeButton(L"\uE708", tr("srv.night"), [this] { sendCommand(L"dusk", tr("srv.nownight")); });
         auto bConsole = makeButton(L"\uE756", tr("srv.showconsole"), [this] { showServerConsole(); });
         auto bStop = makeButton(L"\uE71A", tr("srv.stop"), [this] { stopServer(); });
-        for (auto const& b : {bSave, bBackup, bPlayers, bDay, bNight, bConsole, bStop}) {
+        btnRestart = makeButton(L"\uE72C", tr("srv.restart"), [this] { restartServer(); });
+        for (auto const& b : {bSave, bBackup, bPlayers, bDay, bNight, bConsole, bStop, btnRestart}) {
             b.HorizontalAlignment(HorizontalAlignment::Stretch);
             b.Margin(ThicknessHelper::FromLengths(0, 0, 8, 8));
             quick.Children().Append(b);
@@ -400,6 +405,7 @@ struct ServerPage {
         bool stopped = s == State::Stopped;
         for (auto& c : stoppedOnly) c.IsEnabled(stopped);
         for (auto& c : runningOnly) c.IsEnabled(s == State::Ready || s == State::Loading);
+        if (btnRestart) btnRestart.IsEnabled(s == State::Ready);
         std::wstring where = tr("srv.port") + std::to_wstring(cfg.port);
         switch (s) {
             case State::Stopped:
@@ -538,6 +544,8 @@ struct ServerPage {
                 log(tr("srv.missingmods") + joinNames(profile->missingMods) + tr("srv.userepair"));
         }
         runningSaveDir = opts.saveDir;
+        runningOpts = opts;
+        runningProfile = profile;
 
         // Si un mod falla al cargar, tModLoader desactiva mods y reescribe enabled.json,
         // lo que cambiaria tambien los mods de tu juego: se guarda y se repone al terminar.
@@ -653,6 +661,19 @@ struct ServerPage {
         background([this] {
             server.send(L"exit");
             if (!server.waitExit(240000)) ui([this] { askForceKill(); });
+        });
+    }
+
+    // Reiniciar: guarda y cierra como "Parar"; al cerrarse, arranca otra vez con el mismo mundo, perfil y opciones.
+    void restartServer() {
+        if (state != State::Ready || !server.running() || !runningOpts) return;
+        ServerOptions opts = restartOptions(*runningOpts);
+        auto prof = runningProfile;
+        log(tr("srv.restarting"));
+        requestStopThen([this, opts, prof] {
+            log(tr("srv.restartnow"));
+            profile = prof;
+            startWith(opts);
         });
     }
 
