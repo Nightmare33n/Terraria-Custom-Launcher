@@ -88,7 +88,7 @@
       <GenerateDebugInformation>false</GenerateDebugInformation>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
-      <AdditionalDependencies>shell32.lib;ole32.lib;user32.lib;bcrypt.lib;urlmon.lib;advapi32.lib;version.lib;comctl32.lib;winhttp.lib;crypt32.lib;windowscodecs.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>shell32.lib;ole32.lib;user32.lib;bcrypt.lib;urlmon.lib;advapi32.lib;version.lib;comctl32.lib;winhttp.lib;crypt32.lib;windowscodecs.lib;iphlpapi.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
 
@@ -123,6 +123,7 @@
     <ClInclude Include="GameArt.h" />
     <ClInclude Include="Ddns.h" />
     <ClInclude Include="SteamLocate.h" />
+    <ClInclude Include="Sharing.h" />
     <None Include="StringTable.inl" />
   </ItemGroup>
   <ItemGroup>
@@ -179,6 +180,9 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Ddns.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Sharing.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
   </ItemGroup>

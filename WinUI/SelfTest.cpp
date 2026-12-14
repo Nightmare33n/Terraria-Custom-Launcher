@@ -1349,3 +1349,88 @@ TEST(fix_enabled_restore_once) {
     CHECK(!restoreEnabledIfChanged(f, snap), L"no debe tocar cambios del usuario");
     CHECK(readFile(f) == "[\"A\",\"B\",\"C\"]", L"borro el cambio del usuario");
 }
+
+// ---- feat/quick
+#include "Sharing.h"
+
+static NetAdapter quickAdapter(const std::wstring& name, unsigned long type, const std::wstring& ip, bool gw = true,
+                               bool up = true, bool loop = false) {
+    NetAdapter a;
+    a.name = name;
+    a.type = type;
+    a.ipv4 = ip;
+    a.hasGateway = gw;
+    a.up = up;
+    a.isLoopback = loop;
+    return a;
+}
+
+TEST(quick_share_best_ipv4) {
+    CHECK(!bestLocalIpv4({}).has_value(), L"sin adaptadores");
+    CHECK(!bestLocalIpv4({quickAdapter(L"Loopback Pseudo-Interface 1", 24, L"127.0.0.1", true, true, true)}).has_value(),
+          L"loopback no cuenta");
+    CHECK(!bestLocalIpv4({quickAdapter(L"Ethernet", 6, L"192.168.1.10", true, false)}).has_value(), L"apagado no cuenta");
+    CHECK(!bestLocalIpv4({quickAdapter(L"Ethernet", 6, L"192.168.1.10", false)}).has_value(), L"sin puerta de enlace no cuenta");
+    CHECK(!bestLocalIpv4({quickAdapter(L"Ethernet", 6, L"")}).has_value(), L"sin IPv4 no cuenta");
+    CHECK(!bestLocalIpv4({quickAdapter(L"Ethernet", 6, L"169.254.3.4")}).has_value(), L"APIPA no cuenta");
+
+    auto one = bestLocalIpv4({quickAdapter(L"Ethernet", 6, L"192.168.1.10")});
+    CHECK(one && *one == L"192.168.1.10", one ? *one : L"nada");
+
+    // Varios: el fisico gana aunque el virtual venga primero.
+    auto hv = bestLocalIpv4({quickAdapter(L"vEthernet (Default Switch) Hyper-V Virtual Ethernet Adapter", 6, L"172.20.0.1"),
+                             quickAdapter(L"Realtek PCIe GbE Family Controller", 6, L"192.168.1.20")});
+    CHECK(hv && *hv == L"192.168.1.20", hv ? *hv : L"nada");
+    auto vb = bestLocalIpv4({quickAdapter(L"VirtualBox Host-Only Ethernet Adapter", 6, L"192.168.56.1"),
+                             quickAdapter(L"Intel(R) Wi-Fi 6 AX201", 71, L"10.0.0.5")});
+    CHECK(vb && *vb == L"10.0.0.5", vb ? *vb : L"nada");
+    auto vpn = bestLocalIpv4({quickAdapter(L"TAP-Windows Adapter V9 (VPN)", 53, L"10.8.0.2"),
+                              quickAdapter(L"WireGuard Tunnel", 131, L"10.9.0.2"),
+                              quickAdapter(L"Wi-Fi", 71, L"192.168.0.7")});
+    CHECK(vpn && *vpn == L"192.168.0.7", vpn ? *vpn : L"nada");
+    // Ethernet y Wi-Fi reales a la vez: el primero de la lista (orden de Windows).
+    auto both = bestLocalIpv4({quickAdapter(L"Wi-Fi", 71, L"192.168.0.7"), quickAdapter(L"Ethernet", 6, L"192.168.0.8")});
+    CHECK(both && *both == L"192.168.0.7", both ? *both : L"nada");
+    // Si solo hay uno virtual, mejor eso que nada.
+    auto onlyV = bestLocalIpv4({quickAdapter(L"Hyper-V Virtual Ethernet Adapter", 6, L"172.20.0.1"),
+                                quickAdapter(L"Ethernet", 6, L"192.168.1.30", false)});
+    CHECK(onlyV && *onlyV == L"172.20.0.1", onlyV ? *onlyV : L"nada");
+}
+
+TEST(quick_share_text) {
+    setLanguage(Lang::Es);
+    std::wstring t = buildShareText(L"nightmare.duckdns.org", L"1.2.3.4", 7777, L"ip");
+    CHECK(t == L"Únete a mi servidor: nightmare.duckdns.org:7777", t);
+    t = buildShareText(L"", L"1.2.3.4", 7778, L"ip");
+    CHECK(t == L"Únete a mi servidor: 1.2.3.4:7778", t);
+    t = buildShareText(L"", L"", 7777, L"ip");
+    CHECK(t.empty(), L"sin direccion no hay texto: " + t);
+    // Lobby de Steam: ademas, entrar desde el perfil de Steam (sin puerto).
+    t = buildShareText(L"nightmare.duckdns.org", L"1.2.3.4", 7777, L"steam-friends");
+    CHECK(t == L"Únete a mi servidor: nightmare.duckdns.org:7777\n" + tr("share.steamjoin"), t);
+    t = buildShareText(L"", L"", 7777, L"steam-private");
+    CHECK(t == tr("share.steamjoin"), t);
+    CHECK(tr("share.steamjoin") != L"share.steamjoin", L"falta la clave share.steamjoin");
+    setLanguage(Lang::En);
+    t = buildShareText(L"", L"5.6.7.8", 7777, L"ip");
+    CHECK(t == L"Join my server: 5.6.7.8:7777", t);
+    setLanguage(Lang::Es);
+}
+
+// Reiniciar: mismo mundo, perfil y opciones, pero nunca volver a crear el mundo.
+TEST(quick_restart_options) {
+    ServerOptions o;
+    o.world = L"C:\\x\\Mundo.wld";
+    o.saveDir = fs::path(L"C:\\x\\Instancia");
+    o.createWorld = true;
+    o.worldName = L"Mundo";
+    o.worldSize = 3;
+    o.difficulty = 2;
+    ServerOptions r = restartOptions(o);
+    CHECK(r.world == o.world, r.world.wstring());
+    CHECK(r.saveDir && *r.saveDir == *o.saveDir, L"perfil");
+    CHECK(!r.createWorld, L"no debe volver a crear el mundo");
+    ServerOptions plain;
+    plain.world = L"C:\\y\\Otro.wld";
+    CHECK(restartOptions(plain).world == plain.world && !restartOptions(plain).saveDir, L"sin perfil");
+}
