@@ -126,6 +126,7 @@
     <ClInclude Include="TmodArchive.h" />
     <ClInclude Include="Workshop.h" />
     <ClInclude Include="ModLibrary.h" />
+    <ClInclude Include="ModsPage.h" />
     <None Include="StringTable.inl" />
   </ItemGroup>
   <ItemGroup>

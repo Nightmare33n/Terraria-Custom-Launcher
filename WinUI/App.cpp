@@ -9,6 +9,7 @@
 #include "Core.h"
 #include "FileAssoc.h"
 #include "ModpacksPage.h"
+#include "ModsPage.h"
 #include "SelfTest.h"
 #include "ServerPage.h"
 #include "SettingsPage.h"
@@ -38,6 +39,8 @@ struct MainWindow {
     ModpacksPage modpacksPage;
     Grid serverRoot{nullptr};
     UIElement modpacksRoot{nullptr};
+    ModsPage modsPage;
+    UIElement modsRoot{nullptr};
     bool allowClose = false;
     HWND hwnd = nullptr;
 
@@ -112,7 +115,7 @@ struct MainWindow {
 
     void startUpdate() {
         if (!pendingRelease || updating) return;
-        if (serverPage.active() || modpacksPage.busy) {
+        if (serverPage.active() || modpacksPage.busy || modsPage.busy) {
             updateBar.Severity(InfoBarSeverity::Warning);
             updateBar.Message(tr("upd.stopfirst"));
             return;
@@ -157,7 +160,7 @@ struct MainWindow {
     // (pueden haber empezado mientras se descargaba).
     void installStaged() {
         if (stagedUpdate.empty()) return;
-        if (serverPage.active() || modpacksPage.busy) {
+        if (serverPage.active() || modpacksPage.busy || modsPage.busy) {
             updating = false;
             updateBar.Severity(InfoBarSeverity::Warning);
             updateBar.Message(tr("upd.stopfirst"));
@@ -313,7 +316,7 @@ struct MainWindow {
         window.AppWindow().Resize(winrt::Windows::Graphics::SizeInt32{1200, 780});
         window.AppWindow().Closing([this](Windowing::AppWindow const&, Windowing::AppWindowClosingEventArgs const& a) {
             if (allowClose) return;
-            if (modpacksPage.busy) {
+            if (modpacksPage.busy || modsPage.busy) {
                 a.Cancel(true);
                 busyOnClose();
                 return;
@@ -335,6 +338,9 @@ struct MainWindow {
         };
         modpacksPage.onInstancesChanged = [this] { serverPage.refreshProfiles(); };
         modpacksPage.isHosting = [this](const fs::path& dir) { return serverPage.hosting(dir); };
+        modsPage.isHosting = [this](const std::optional<fs::path>& saveDir) {
+            return serverPage.active() && serverPage.runningSaveDir == saveDir;
+        };
         settingsPage.buildUpdates = [this] { return buildUpdatesSection(); };
         settingsPage.buildDdns = [this] { return buildDdnsSection(); };
         serverPage.onServerStarting = [this] { runDdnsUpdate(); };
@@ -366,6 +372,7 @@ struct MainWindow {
 
         serverRoot = serverPage.build(queue);
         modpacksRoot = modpacksPage.build(queue, window);
+        modsRoot = modsPage.build(queue);
         settingsRoot = settingsPage.build();
 
         nav = NavigationView();
@@ -383,6 +390,7 @@ struct MainWindow {
         };
         nav.MenuItems().Append(item(L"\uE968", tr("nav.server")));
         nav.MenuItems().Append(item(L"\uE7B8", tr("nav.modpacks")));
+        nav.MenuItems().Append(item(L"\uEA86", tr("mods.nav")));
         nav.FooterMenuItems().Append(item(L"\uE713", tr("nav.settings")));
         nav.SelectionChanged([this](NavigationView const&, NavigationViewSelectionChangedEventArgs const&) {
             auto sel = nav.SelectedItem();
@@ -392,6 +400,9 @@ struct MainWindow {
             } else if (sel == nav.MenuItems().GetAt(1)) {
                 modpacksPage.refresh();
                 nav.Content(modpacksRoot);
+            } else if (sel == nav.MenuItems().GetAt(2)) {
+                modsPage.refresh();
+                nav.Content(modsRoot);
             } else {
                 nav.Content(settingsRoot);
             }
