@@ -17,6 +17,7 @@ AppSupportURL=https://github.com/Nightmare33n/Terraria-Custom-Launcher/issues
 AppUpdatesURL=https://github.com/Nightmare33n/Terraria-Custom-Launcher/releases
 ; En el perfil del usuario: no pide administrador y las actualizaciones automaticas pueden escribir ahi.
 PrivilegesRequired=lowest
+SetupIconFile=WinUI\app.ico
 DefaultDirName={localappdata}\Programs\TerrariaCustomLauncher
 DisableProgramGroupPage=yes
 DisableDirPage=yes

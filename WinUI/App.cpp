@@ -365,6 +365,16 @@ struct MainWindow {
         // Recibir archivos de otra copia antes de mostrarse, para no perder ninguno.
         EnumThreadWindows(GetCurrentThreadId(), findOwnWindow, (LPARAM)&hwnd);
         if (hwnd) SetWindowSubclass(hwnd, subclassProc, 1, (DWORD_PTR)this);
+        // Icono de la ventana (barra de tareas, Alt+Tab): el del .exe, en sus tamanos.
+        if (hwnd) {
+            HINSTANCE mod = GetModuleHandleW(nullptr);
+            auto bigIcon = (HICON)LoadImageW(mod, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXICON),
+                                         GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR);
+            auto smallIcon = (HICON)LoadImageW(mod, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
+                                           GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR);
+            if (bigIcon) SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)bigIcon);
+            if (smallIcon) SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)smallIcon);
+        }
         window.Activate();
 
         registerTmpackAssociation();
@@ -430,9 +440,22 @@ struct MainWindow {
         titleContent.Orientation(Orientation::Horizontal);
         titleContent.Spacing(12);
         titleContent.VerticalAlignment(VerticalAlignment::Center);
-        FontIcon titleIcon;
-        titleIcon.Glyph(L"\uE7FC");
-        titleIcon.FontSize(16);
+        // Logo junto al titulo (icon-32.png va junto al .exe); si no esta, el control de juego.
+        UIElement titleIcon{nullptr};
+        {
+            wchar_t exePath[MAX_PATH];
+            GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+            fs::path logo = fs::path(exePath).parent_path() / L"icon-32.png";
+            std::error_code lec;
+            if (fs::exists(logo, lec)) {
+                titleIcon = pngImage(logo, 20);
+            } else {
+                FontIcon fi;
+                fi.Glyph(L"\uE7FC");
+                fi.FontSize(16);
+                titleIcon = fi;
+            }
+        }
         TextBlock titleText;
         titleText.Text(tr("app.title"));
         if (auto st = resource<Style>(L"CaptionTextBlockStyle")) titleText.Style(st);

@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/icon-256.png" width="128" alt="Terraria Custom Launcher"></p>
+
 # Terraria Custom Launcher
 
 Launcher y gestor de servidores para **tModLoader** (Windows, WinUI 3, C++/WinRT).

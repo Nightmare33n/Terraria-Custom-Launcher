@@ -132,6 +132,7 @@
     <ClInclude Include="ModLibrary.h" />
     <ClInclude Include="ModsPage.h" />
     <None Include="StringTable.inl" />
+    <Image Include="app.ico" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Core.cpp">
@@ -221,6 +222,8 @@
     </ItemGroup>
     <Error Condition="!Exists('$(VcCrtDir)vcruntime140_1.dll')" Text="No encontre el runtime de Visual C++ en $(VcCrtDir)" />
     <Copy SourceFiles="@(VcCrtFiles)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+    <!-- Logo de la barra de titulo -->
+    <Copy SourceFiles="..\assets\icon-32.png" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
   </Target>
 
   <ImportGroup Label="ExtensionTargets">
