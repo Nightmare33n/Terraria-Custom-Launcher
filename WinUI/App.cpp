@@ -329,7 +329,7 @@ struct MainWindow {
         atb.ButtonBackgroundColor(winrt::Microsoft::UI::Colors::Transparent());
         atb.ButtonInactiveBackgroundColor(winrt::Microsoft::UI::Colors::Transparent());
 
-        modpacksPage.onHost = [this](const Instance& inst) {
+        modpacksPage.onHost = [this](const std::optional<Instance>& inst) {
             serverPage.selectProfile(inst);
             nav.SelectedItem(nav.MenuItems().GetAt(0));
         };
@@ -382,7 +382,7 @@ struct MainWindow {
             return it;
         };
         nav.MenuItems().Append(item(L"\uE968", tr("nav.server")));
-        nav.MenuItems().Append(item(L"\uE7B8", tr("nav.modpacks")));
+        nav.MenuItems().Append(item(L"\uE7B8", tr("inst.nav")));
         nav.FooterMenuItems().Append(item(L"\uE713", tr("nav.settings")));
         nav.SelectionChanged([this](NavigationView const&, NavigationViewSelectionChangedEventArgs const&) {
             auto sel = nav.SelectedItem();

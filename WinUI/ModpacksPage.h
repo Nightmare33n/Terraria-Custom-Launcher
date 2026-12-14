@@ -1,5 +1,6 @@
 #pragma once
-// Pagina "Modpacks": importar/exportar .tmpack e instancias separadas.
+// Pagina "Instancias" (antes "Modpacks"): el perfil Principal y cada instancia con su lado Cliente
+// (jugar, personajes, mundos) y su lado Servidor (mods propios, mundos compartidos); importar/exportar .tmpack.
 
 #include <shobjidl.h>
 
@@ -38,7 +39,7 @@ inline std::optional<fs::path> pickTmpack(HWND owner, bool save, const std::wstr
 }
 
 struct ModpacksPage {
-    std::function<void(const Instance&)> onHost;
+    std::function<void(const std::optional<Instance>&)> onHost;  // nullopt = perfil Principal
     std::function<void()> onInstancesChanged;
     std::function<bool(const fs::path&)> isHosting;  // la pagina Servidor tiene esa instancia en marcha
 
@@ -80,10 +81,10 @@ struct ModpacksPage {
         StackPanel titles;
         titles.Spacing(4);
         TextBlock title;
-        title.Text(L"Modpacks");
+        title.Text(tr("inst.title"));
         if (auto st = resource<Style>(L"TitleTextBlockStyle")) title.Style(st);
         TextBlock sub;
-        sub.Text(tr("mp.subtitle"));
+        sub.Text(tr("inst.subtitle"));
         sub.Opacity(0.7);
         titles.Children().Append(title);
         titles.Children().Append(sub);
@@ -185,6 +186,7 @@ struct ModpacksPage {
         if (!list) return;
         list.Children().Clear();
         actions = topActions;
+        list.Children().Append(mainCard());
         auto instances = listInstances();
         if (instances.empty()) {
             TextBlock empty;
@@ -225,29 +227,121 @@ struct ModpacksPage {
             p.Children().Append(warn);
         }
 
+        Instance copy = inst;
+        // Cliente: el juego de esta instancia (mods, personajes, mundos).
+        auto worldsN = listWorldsIn(inst.dir / L"Worlds").size();
+        auto playersN = playersIn(inst.dir).size();
+        auto bPlay = makeButton(L"\uE768", tr("mp.play"), [this, copy] { play(copy); }, true);
+        auto bPlayers = makeButton(L"\uE77B", trf("cli.playersn", {std::to_wstring(playersN)}),
+                                   [this, copy] { showPlayers(copy); });
+        auto bWorlds = makeButton(L"\uE909", trf("cli.worldsn", {std::to_wstring(worldsN)}),
+                                  [this, copy] { showWorlds(copy.name, copy.dir / L"Worlds"); });
+        auto bFolder = makeButton(L"\uE838", tr("mp.folder"), [copy] { openFolder(copy.dir); });
+        auto bConfigs = makeButton(L"\uE713", tr("cli.modconfigs"), [copy] { openFolder(copy.dir / L"ModConfigs"); });
+        p.Children().Append(section(tr("cli.client"),
+                                    trf("cli.clientinfo", {std::to_wstring(countModsIn(inst.dir / L"Mods")),
+                                                           std::to_wstring(worldsN), std::to_wstring(playersN)}),
+                                    {bPlay, bPlayers, bWorlds, bFolder, bConfigs}));
+        for (auto const& b : {bPlay, bPlayers}) actions.push_back(b);
+
+        // Servidor: mods propios; los mundos son los del cliente (union Servidor\Worlds).
+        auto bHost = makeButton(L"\uE968", tr("mp.host"), [this, copy] {
+            if (onHost) onHost(copy);
+        });
+        if (hasServerSide(inst)) {
+            fs::path srv = serverSaveDir(inst);
+            auto bSrvMods = makeButton(L"\uE838", tr("inst.srvmods"), [srv] { openFolder(srv / L"Mods"); });
+            auto bSrvConfigs = makeButton(L"\uE713", tr("cli.modconfigs"), [srv] { openFolder(srv / L"ModConfigs"); });
+            auto bSrvDelete = makeButton(L"\uE74D", tr("inst.srvdelete"), [this, copy] { confirmDeleteServer(copy); });
+            p.Children().Append(section(tr("inst.server"),
+                                        trf("inst.srvinfo", {std::to_wstring(countModsIn(srv / L"Mods")),
+                                                             std::to_wstring(worldsN)}),
+                                        {bHost, bSrvMods, bSrvConfigs, bSrvDelete}));
+            for (auto const& b : {bHost, bSrvDelete}) actions.push_back(b);
+        } else {
+            auto bSrvCreate = makeButton(L"\uE710", tr("inst.srvcreate"), [this, copy] { createServer(copy); });
+            p.Children().Append(section(tr("inst.server"), tr("inst.nosrv"), {bHost, bSrvCreate}));
+            for (auto const& b : {bHost, bSrvCreate}) actions.push_back(b);
+        }
+
+        // Modpack
         StackPanel row;
         row.Orientation(Orientation::Horizontal);
         row.Spacing(8);
-        Instance copy = inst;
-        auto bPlay = makeButton(L"", tr("mp.play"), [this, copy] { play(copy); }, true);
-        auto bHost = makeButton(L"", tr("mp.host"), [this, copy] {
-            if (onHost) onHost(copy);
-        });
-        auto bExport = makeButton(L"", tr("mp.export"), [this, copy] { exportOne(copy); });
-        auto bPlayers = makeButton(L"", tr("mp.players"), [this, copy] { copyPlayers(copy); });
-        auto bFolder = makeButton(L"", tr("mp.folder"), [copy] {
-            ShellExecuteW(nullptr, L"open", copy.dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-        });
-        auto bDelete = makeButton(L"", tr("mp.delete"), [this, copy] { confirmDelete(copy); });
-        for (auto const& b : {bPlay, bHost, bExport, bPlayers, bFolder}) row.Children().Append(b);
+        auto bExport = makeButton(L"\uEDE1", tr("mp.export"), [this, copy] { exportOne(copy); });
+        auto bDelete = makeButton(L"\uE74D", tr("mp.delete"), [this, copy] { confirmDelete(copy); });
+        row.Children().Append(bExport);
         if (inst.incomplete) {
-            auto bRepair = makeButton(L"", tr("mp.repair"), [this, copy] { repair(copy); });
+            auto bRepair = makeButton(L"\uE90F", tr("mp.repair"), [this, copy] { repair(copy); });
             row.Children().Append(bRepair);
             actions.push_back(bRepair);
         }
         row.Children().Append(bDelete);
-        for (auto const& b : {bPlay, bHost, bExport, bPlayers, bDelete}) actions.push_back(b);
+        for (auto const& b : {bExport, bDelete}) actions.push_back(b);
         p.Children().Append(row);
+        return card(p);
+    }
+
+    // Titulo pequeno + linea de detalle + fila de botones (una parte de la tarjeta).
+    static UIElement section(const std::wstring& title, const std::wstring& detail, std::vector<Button> const& buttons) {
+        StackPanel s;
+        s.Spacing(6);
+        TextBlock t;
+        t.Text(title);
+        t.FontWeight(winrt::Microsoft::UI::Text::FontWeights::SemiBold());
+        s.Children().Append(t);
+        if (!detail.empty()) {
+            TextBlock d;
+            d.Text(detail);
+            d.Opacity(0.7);
+            d.TextWrapping(TextWrapping::Wrap);
+            s.Children().Append(d);
+        }
+        StackPanel row;
+        row.Orientation(Orientation::Horizontal);
+        row.Spacing(8);
+        for (auto const& b : buttons) row.Children().Append(b);
+        ScrollViewer sv;  // si la ventana es estrecha, los botones se desplazan en vez de cortarse
+        sv.HorizontalScrollBarVisibility(ScrollBarVisibility::Auto);
+        sv.VerticalScrollBarVisibility(ScrollBarVisibility::Disabled);
+        sv.HorizontalScrollMode(ScrollMode::Auto);
+        sv.VerticalScrollMode(ScrollMode::Disabled);
+        sv.Content(row);
+        s.Children().Append(sv);
+        return s;
+    }
+
+    static void openFolder(const fs::path& dir) {
+        std::error_code ec;
+        fs::create_directories(dir, ec);
+        ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
+
+    // Perfil Principal: el tModLoader normal (Steam, Workshop, Documentos\My Games).
+    UIElement mainCard() {
+        StackPanel p;
+        p.Spacing(8);
+        TextBlock name;
+        name.Text(tr("srv.myprofile"));
+        if (auto st = resource<Style>(L"SubtitleTextBlockStyle")) name.Style(st);
+        p.Children().Append(name);
+        fs::path saveDir = worldsDir().parent_path();
+        auto worldsN = listWorlds().size();
+        auto playersN = mainPlayers().size();
+        auto bPlay = makeButton(L"\uE768", tr("mp.play"), [this] { playMain(); }, true);
+        auto bPlayers = makeButton(L"\uE77B", trf("cli.playersn", {std::to_wstring(playersN)}),
+                                   [this] { showPlayers(std::nullopt); });
+        auto bWorlds = makeButton(L"\uE909", trf("cli.worldsn", {std::to_wstring(worldsN)}),
+                                  [this] { showWorlds(tr("srv.myprofile"), worldsDir()); });
+        auto bFolder = makeButton(L"\uE838", tr("mp.folder"), [saveDir] { openFolder(saveDir); });
+        auto bConfigs = makeButton(L"\uE713", tr("cli.modconfigs"), [saveDir] { openFolder(saveDir / L"ModConfigs"); });
+        auto bHost = makeButton(L"\uE968", tr("mp.host"), [this] {
+            if (onHost) onHost(std::nullopt);
+        });
+        p.Children().Append(section(tr("cli.client"),
+                                    trf("cli.maininfo", {std::to_wstring(worldsN), std::to_wstring(playersN)}),
+                                    {bPlay, bPlayers, bWorlds, bFolder, bConfigs}));
+        p.Children().Append(section(tr("inst.server"), tr("inst.mainsrv"), {bHost}));
         return card(p);
     }
 
@@ -435,14 +529,10 @@ struct ModpacksPage {
         }, bgError());
     }
 
-    fire_and_forget copyPlayers(Instance inst) {
-        auto players = mainPlayers();
-        if (players.empty()) {
-            showStatus(InfoBarSeverity::Informational, tr("mp.noplayers"), tr("mp.noplayersmsg"));
-            co_return;
-        }
+    // Lista de personajes con retrato (se dibujan en segundo plano).
+    ListView playerList(const std::vector<fs::path>& players, bool selectable) {
         ListView lv;
-        lv.SelectionMode(ListViewSelectionMode::Multiple);
+        lv.SelectionMode(selectable ? ListViewSelectionMode::Multiple : ListViewSelectionMode::None);
         lv.MaxHeight(420);
         std::vector<std::tuple<fs::path, Border, TextBlock, TextBlock>> pending;
         for (auto& p : players) {
@@ -493,6 +583,16 @@ struct ModpacksPage {
                 }
             },
             nullptr);
+        return lv;
+    }
+
+    fire_and_forget copyPlayers(Instance inst) {
+        auto players = mainPlayers();
+        if (players.empty()) {
+            showStatus(InfoBarSeverity::Informational, tr("mp.noplayers"), tr("mp.noplayersmsg"));
+            co_return;
+        }
+        ListView lv = playerList(players, true);
         ContentDialog d;
         d.XamlRoot(root.XamlRoot());
         d.Title(box_value(tr("mp.copyto") + inst.name));
@@ -506,6 +606,7 @@ struct ModpacksPage {
             for (int i = range.FirstIndex(); i <= range.LastIndex(); i++)
                 if (i >= 0 && i < (int)players.size() && copyPlayerToInstance(players[i], inst)) copied++;
         showStatus(InfoBarSeverity::Success, tr("mp.copied"), std::to_wstring(copied) + tr("mp.copiedn") + inst.name + tr("mp.originalsafe"));
+        refresh();
     }
 
     fire_and_forget confirmDelete(Instance inst) {
@@ -520,6 +621,147 @@ struct ModpacksPage {
         if (co_await showDialog(d) != ContentDialogResult::Primary) co_return;
         if (deleteInstance(inst)) showStatus(InfoBarSeverity::Success, tr("mp.deleted"), inst.name);
         else showStatus(InfoBarSeverity::Error, tr("mp.deletefail"), tr("mp.deletefailmsg"));
+        refresh();
+        if (onInstancesChanged) onInstancesChanged();
+    }
+
+    // ------------------------------------------------------------ cliente: jugar Principal / personajes / mundos
+
+    // Principal: el tModLoader de siempre, desde Steam (con sus mods del Workshop).
+    void playMain() {
+        if (busy) return;
+        auto r = (INT_PTR)ShellExecuteW(nullptr, L"open", L"steam://rungameid/1281930", nullptr, nullptr, SW_SHOWNORMAL);
+        if (r > 32) showStatus(InfoBarSeverity::Success, tr("mp.opening"), tr("cli.mainopening"));
+        else showStatus(InfoBarSeverity::Error, tr("mp.playfail"), tr("cli.nosteam"));
+    }
+
+    fire_and_forget showPlayers(std::optional<Instance> inst) {
+        auto players = inst ? playersIn(inst->dir) : mainPlayers();
+        fs::path saveDir = inst ? inst->dir : worldsDir().parent_path();
+        UIElement content{nullptr};
+        if (players.empty()) {
+            TextBlock t;
+            t.Text(inst ? tr("cli.noplayers") : tr("mp.noplayersmsg"));
+            t.TextWrapping(TextWrapping::Wrap);
+            content = t;
+        } else {
+            content = playerList(players, false);
+        }
+        ContentDialog d;
+        d.XamlRoot(root.XamlRoot());
+        d.Title(box_value(trf("cli.playersof", {inst ? inst->name : tr("srv.myprofile")})));
+        d.Content(content);
+        if (inst) d.PrimaryButtonText(tr("cli.copyfrommain"));
+        d.SecondaryButtonText(tr("mp.folder"));
+        d.CloseButtonText(tr("common.close"));
+        d.DefaultButton(ContentDialogButton::Close);
+        auto res = co_await showDialog(d);
+        if (res == ContentDialogResult::Primary && inst) copyPlayers(*inst);
+        else if (res == ContentDialogResult::Secondary) openFolder(saveDir / L"Players");
+    }
+
+    fire_and_forget showWorlds(std::wstring who, fs::path dir) {
+        auto worlds = listWorldsIn(dir);
+        StackPanel p;
+        p.Spacing(10);
+        p.MinWidth(360);
+        if (worlds.empty()) {
+            TextBlock t;
+            t.Text(tr("cli.noworlds"));
+            t.Opacity(0.7);
+            p.Children().Append(t);
+        }
+        for (auto& w : worlds) {
+            StackPanel item;
+            TextBlock name;
+            name.Text(w.stem().wstring());
+            name.FontWeight(winrt::Microsoft::UI::Text::FontWeights::SemiBold());
+            TextBlock date;
+            date.Text(trf("world.modified", {fileDate(w)}));
+            date.FontSize(12);
+            date.Opacity(0.7);
+            item.Children().Append(name);
+            item.Children().Append(date);
+            p.Children().Append(item);
+        }
+        TextBlock note;
+        note.Text(tr("cli.worldsshared"));
+        note.Opacity(0.7);
+        note.TextWrapping(TextWrapping::Wrap);
+        p.Children().Append(note);
+        ScrollViewer sv;
+        sv.MaxHeight(420);
+        sv.Content(p);
+        ContentDialog d;
+        d.XamlRoot(root.XamlRoot());
+        d.Title(box_value(trf("cli.worldsof", {who})));
+        d.Content(sv);
+        d.SecondaryButtonText(tr("mp.folder"));
+        d.CloseButtonText(tr("common.close"));
+        d.DefaultButton(ContentDialogButton::Close);
+        if (co_await showDialog(d) == ContentDialogResult::Secondary) openFolder(dir);
+    }
+
+    // ------------------------------------------------------------ servidor de una instancia
+
+    fire_and_forget createServer(Instance inst) {
+        if (busy) co_return;
+        StackPanel p;
+        p.Spacing(12);
+        p.MaxWidth(460);
+        TextBlock t;
+        t.Text(tr("inst.srvcreate.msg"));
+        t.TextWrapping(TextWrapping::Wrap);
+        CheckBox copy;
+        copy.Content(box_value(tr("inst.srvcreate.copy")));
+        copy.IsChecked(true);
+        p.Children().Append(t);
+        p.Children().Append(copy);
+        ContentDialog d;
+        d.XamlRoot(root.XamlRoot());
+        d.Title(box_value(trf("inst.srvcreate.title", {inst.name})));
+        d.Content(p);
+        d.PrimaryButtonText(tr("inst.srvcreate.ok"));
+        d.CloseButtonText(tr("common.cancel"));
+        d.DefaultButton(ContentDialogButton::Primary);
+        if (co_await showDialog(d) != ContentDialogResult::Primary) co_return;
+        if (busy) co_return;
+        auto checked = copy.IsChecked();
+        bool copyMods = checked && checked.Value();
+        setBusy(true);
+        showStatus(InfoBarSeverity::Informational, trf("inst.srvcreating", {inst.name}), tr("inst.srvcopying"));
+        runInBackground([this, inst, copyMods] {
+            std::wstring err;
+            bool ok = createServerSide(inst, copyMods, &err);
+            ui([this, inst, ok, err] {
+                setBusy(false);
+                if (ok) showStatus(InfoBarSeverity::Success, trf("inst.srvcreated", {inst.name}), tr("inst.srvcreatedmsg"));
+                else showStatus(InfoBarSeverity::Error, tr("inst.srvcreatefail"), err);
+                if (onInstancesChanged) onInstancesChanged();
+            });
+        }, bgError());
+    }
+
+    fire_and_forget confirmDeleteServer(Instance inst) {
+        if (busy) co_return;
+        if (isHosting && isHosting(inst.dir)) {
+            showStatus(InfoBarSeverity::Warning, inst.name + tr("mp.inuse"), tr("inst.srvrunning"));
+            co_return;
+        }
+        ContentDialog d;
+        d.XamlRoot(root.XamlRoot());
+        d.Title(box_value(trf("inst.srvdelete.title", {inst.name})));
+        TextBlock msg;
+        msg.Text(tr("inst.srvdelete.msg"));
+        msg.TextWrapping(TextWrapping::Wrap);
+        d.Content(msg);
+        d.PrimaryButtonText(tr("inst.srvdelete"));
+        d.CloseButtonText(tr("common.cancel"));
+        d.DefaultButton(ContentDialogButton::Close);
+        if (co_await showDialog(d) != ContentDialogResult::Primary) co_return;
+        if (isHosting && isHosting(inst.dir)) co_return;  // se encendio mientras tanto
+        if (deleteServerSide(inst)) showStatus(InfoBarSeverity::Success, tr("inst.srvdeleted"), inst.name);
+        else showStatus(InfoBarSeverity::Error, tr("mp.deletefail"), tr("inst.srvdeletefail"));
         refresh();
         if (onInstancesChanged) onInstancesChanged();
     }
