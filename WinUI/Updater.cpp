@@ -50,43 +50,105 @@ bool isNewer(const std::wstring& remote, const std::wstring& local) {
     return compareVersions(stripV(remote), stripV(local)) > 0;
 }
 
-std::optional<ReleaseInfo> fetchLatestRelease(std::wstring* error) {
-    auto fail = [&](const std::wstring& e) -> std::optional<ReleaseInfo> {
-        if (error) *error = e;
-        return std::nullopt;
-    };
-    // User-Agent generico (GitHub exige uno); no se manda ningun dato del usuario.
-    HINTERNET session = WinHttpOpen(L"TerrariaCustomLauncher", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-                                    WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!session) return fail(tr("lg.offline"));
-    WinHttpSetTimeouts(session, 5000, 5000, 10000, 10000);
-    std::string body;
+std::optional<ReleaseInfo> releaseFromTagUrl(const std::wstring& location) {
+    const std::wstring prefix = std::wstring(L"https://github.com/") + kRepo + L"/releases/tag/v";
+    if (location.size() <= prefix.size() || location.compare(0, prefix.size(), prefix) != 0) return std::nullopt;
+    std::wstring version = location.substr(prefix.size());
+    for (wchar_t c : version)
+        if (!(c >= L'0' && c <= L'9') && c != L'.') return std::nullopt;
+    if (version.front() == L'.' || version.back() == L'.' || version.find(L"..") != std::wstring::npos) return std::nullopt;
+    ReleaseInfo r;
+    r.version = version;
+    r.zipUrl = std::wstring(L"https://github.com/") + kRepo + L"/releases/download/v" + version + L"/TerrariaCustomLauncher-v" +
+               version + L"-win-x64.zip";
+    r.shaUrl = r.zipUrl + L".sha256";
+    return r;
+}
+
+namespace {
+struct HttpResult {
     DWORD status = 0;
-    HINTERNET conn = WinHttpConnect(session, L"api.github.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
-    HINTERNET req = conn ? WinHttpOpenRequest(conn, L"GET", (std::wstring(L"/repos/") + kRepo + L"/releases/latest").c_str(),
-                                              nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)
+    std::string body;
+    std::wstring location;
+};
+
+// GET https://host/path. Sin seguir redirecciones si noRedirect (para leer Location).
+HttpResult httpsGet(const wchar_t* host, const std::wstring& path, const wchar_t* headers, bool noRedirect) {
+    HttpResult res;
+    // User-Agent generico (GitHub exige uno); no se manda ningun dato del usuario.
+    HINTERNET session = WinHttpOpen(L"TerrariaCustomLauncher", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
+                                    WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!session) return res;
+    WinHttpSetTimeouts(session, 5000, 5000, 10000, 10000);
+    HINTERNET conn = WinHttpConnect(session, host, INTERNET_DEFAULT_HTTPS_PORT, 0);
+    HINTERNET req = conn ? WinHttpOpenRequest(conn, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER,
+                                              WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)
                          : nullptr;
-    if (req && WinHttpSendRequest(req, L"Accept: application/vnd.github+json\r\n", (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+    if (req && noRedirect) {
+        DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+        WinHttpSetOption(req, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy));
+    }
+    if (req && WinHttpSendRequest(req, headers ? headers : WINHTTP_NO_ADDITIONAL_HEADERS, headers ? (DWORD)-1L : 0,
+                                  WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
         WinHttpReceiveResponse(req, nullptr)) {
-        DWORD size = sizeof(status);
-        WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status,
-                            &size, WINHTTP_NO_HEADER_INDEX);
+        DWORD size = sizeof(res.status);
+        WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
+                            &res.status, &size, WINHTTP_NO_HEADER_INDEX);
+        DWORD len = 0;
+        WinHttpQueryHeaders(req, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX, WINHTTP_NO_OUTPUT_BUFFER, &len,
+                            WINHTTP_NO_HEADER_INDEX);
+        if (len > 0 && len < 8192) {
+            std::wstring loc(len / sizeof(wchar_t), L'\0');
+            if (WinHttpQueryHeaders(req, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX, loc.data(), &len,
+                                    WINHTTP_NO_HEADER_INDEX))
+                res.location.assign(loc.c_str());
+        }
         DWORD avail = 0;
-        while (WinHttpQueryDataAvailable(req, &avail) && avail > 0 && body.size() < (4u << 20)) {
+        while (!noRedirect && WinHttpQueryDataAvailable(req, &avail) && avail > 0 && res.body.size() < (4u << 20)) {
             std::string chunk(avail, '\0');
             DWORD got = 0;
             if (!WinHttpReadData(req, chunk.data(), avail, &got) || got == 0) break;
-            body.append(chunk.data(), got);
+            res.body.append(chunk.data(), got);
         }
     }
     if (req) WinHttpCloseHandle(req);
     if (conn) WinHttpCloseHandle(conn);
     WinHttpCloseHandle(session);
-    if (status == 404) return fail(tr("lg.noreleases"));
-    if (status != 200) return fail(tr("lg.githubfail"));
-    auto r = parseLatestRelease(std::wstring(winrt::to_hstring(body)));
-    if (!r) return fail(tr("lg.nowinpkg"));
-    return r;
+    return res;
+}
+}  // namespace
+
+std::optional<ReleaseInfo> fetchLatestRelease(std::wstring* error) {
+    auto fail = [&](const std::wstring& e) -> std::optional<ReleaseInfo> {
+        if (error) *error = e;
+        return std::nullopt;
+    };
+    auto api = httpsGet(L"api.github.com", std::wstring(L"/repos/") + kRepo + L"/releases/latest",
+                        L"Accept: application/vnd.github+json\r\n", false);
+    if (api.status == 404) return fail(tr("lg.noreleases"));
+    if (api.status == 200) {
+        auto r = parseLatestRelease(std::wstring(winrt::to_hstring(api.body)));
+        if (!r) return fail(tr("lg.nowinpkg"));
+        return r;
+    }
+    // La API fallo (p. ej. 403 por el limite de 60 consultas/hora por IP): la pagina publica
+    // de la ultima release no tiene ese limite y redirige a .../releases/tag/vX.
+    std::wstring webErr;
+    if (auto r = fetchLatestReleaseFromWeb(&webErr)) return r;
+    if (!webErr.empty() && webErr == tr("lg.noreleases")) return fail(webErr);
+    if (api.status == 403 || api.status == 429) return fail(tr("lg.ratelimit"));
+    return fail(tr("lg.githubfail"));
+}
+
+std::optional<ReleaseInfo> fetchLatestReleaseFromWeb(std::wstring* error) {
+    auto web = httpsGet(L"github.com", std::wstring(L"/") + kRepo + L"/releases/latest", nullptr, true);
+    if (web.status >= 300 && web.status < 400) {
+        if (auto r = releaseFromTagUrl(web.location)) return r;
+        if (error) *error = tr("lg.noreleases");
+        return std::nullopt;
+    }
+    if (error) *error = tr("lg.githubfail");
+    return std::nullopt;
 }
 
 static fs::path updateTempRoot() {

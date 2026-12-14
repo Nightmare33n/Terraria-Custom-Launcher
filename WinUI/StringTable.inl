@@ -277,6 +277,7 @@ static const StringDef kStrings[] = {
     {"lg.dlfinished", L"Descargas terminadas", L"Downloads finished", L"ダウンロード完了"},
     {"lg.offline", L"Sin conexión.", L"No connection.", L"接続がありません。"},
     {"lg.noreleases", L"Todavía no hay versiónes publicadas.", L"No releases published yet.", L"公開されたバージョンはまだありません。"},
+    {"lg.ratelimit", L"GitHub limitó las consultas desde tu red por un rato. Prueba de nuevo más tarde.", L"GitHub is rate-limiting requests from your network for a while. Try again later.", L"GitHubがあなたのネットワークからの要求を一時的に制限しています。後でもう一度お試しください。"},
     {"lg.githubfail", L"No se pudo consultar GitHub (sin conexión o servicio caído).", L"Could not reach GitHub (offline or service down).", L"GitHubに接続できませんでした (オフラインまたはサービス停止)。"},
     {"lg.nowinpkg", L"La versión publicada no trae el paquete de Windows.", L"The published release has no Windows package.", L"公開版にWindows用パッケージがありません。"},
     {"lg.downloadingv", L"Descargando ", L"Downloading ", L"ダウンロード中: "},

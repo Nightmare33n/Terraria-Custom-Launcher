@@ -16,6 +16,7 @@
 #include "Strings.h"
 #include "ConsoleMirror.h"
 #include "Updater.h"
+#include <thread>
 #include "Xnb.h"
 #include "GameFiles.h"
 #include "GameArt.h"
@@ -942,6 +943,37 @@ TEST(update_parse_and_compare) {
     CHECK(!isNewer(L"1.0.0", L"1.0.0"), L"igual");
     CHECK(!isNewer(L"0.9.9", L"1.0.0"), L"menor");
     CHECK(isNewer(L"v1.1", L"1.0.5"), L"con v");
+}
+
+TEST(update_tag_url_fallback) {
+    auto r = releaseFromTagUrl(L"https://github.com/Nightmare33n/Terraria-Custom-Launcher/releases/tag/v1.2.3");
+    CHECK(r.has_value(), L"no se leyo la URL de la etiqueta");
+    if (r) {
+        CHECK(r->version == L"1.2.3", r->version);
+        CHECK(r->zipUrl == L"https://github.com/Nightmare33n/Terraria-Custom-Launcher/releases/download/v1.2.3/TerrariaCustomLauncher-v1.2.3-win-x64.zip", r->zipUrl);
+        CHECK(r->shaUrl == r->zipUrl + L".sha256", r->shaUrl);
+    }
+    CHECK(!releaseFromTagUrl(L"https://github.com/Nightmare33n/Terraria-Custom-Launcher/releases").has_value(), L"sin etiqueta");
+    CHECK(!releaseFromTagUrl(L"https://github.com/otro/repo/releases/tag/v9.9.9").has_value(), L"otro repo");
+    CHECK(!releaseFromTagUrl(L"https://github.com/Nightmare33n/Terraria-Custom-Launcher/releases/tag/v1.0/../x").has_value(), L"version rara");
+}
+
+// Consulta real a GitHub (solo lectura): la release publicada debe leerse.
+TEST(update_live_fetch) {
+    std::wstring err;
+    auto r = fetchLatestRelease(&err);
+    CHECK(r.has_value(), L"no se pudo leer la release: " + err);
+    if (r) CHECK(!r->zipUrl.empty() && !r->shaUrl.empty(), L"faltan assets");
+    // Igual que la app: desde un hilo en segundo plano.
+    std::wstring err2;
+    bool ok2 = false;
+    std::thread([&] { ok2 = fetchLatestRelease(&err2).has_value(); }).join();
+    CHECK(ok2, L"desde hilo: " + err2);
+    // Plan B (sin la API): debe dar la misma version y URLs que existen.
+    std::wstring err3;
+    auto w = fetchLatestReleaseFromWeb(&err3);
+    CHECK(w.has_value(), L"plan B: " + err3);
+    if (w && r) CHECK(w->version == r->version && w->zipUrl == r->zipUrl && w->shaUrl == r->shaUrl, L"plan B distinto: " + w->zipUrl);
 }
 
 static fs::path makeFakeRelease(const fs::path& base, bool goodHash, ReleaseInfo& rel) {

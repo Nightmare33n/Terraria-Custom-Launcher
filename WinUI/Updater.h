@@ -9,7 +9,7 @@
 
 namespace fs = std::filesystem;
 
-constexpr const wchar_t* kAppVersion = L"1.0.0";
+constexpr const wchar_t* kAppVersion = L"1.0.1";
 constexpr const wchar_t* kRepo = L"Nightmare33n/Terraria-Custom-Launcher";
 
 struct ReleaseInfo {
@@ -21,6 +21,11 @@ struct ReleaseInfo {
 
 // JSON de /repos/{repo}/releases/latest. nullopt si falta el zip o su .sha256.
 std::optional<ReleaseInfo> parseLatestRelease(const std::wstring& json);
+// Plan B sin la API (que limita 60 consultas/hora por IP): la URL a la que redirige
+// github.com/{repo}/releases/latest (".../releases/tag/v1.2.3"). Arma las URLs de descarga
+// con el nombre fijo de los archivos. nullopt si la URL no es de una release de kRepo.
+std::optional<ReleaseInfo> releaseFromTagUrl(const std::wstring& location);
+std::optional<ReleaseInfo> fetchLatestReleaseFromWeb(std::wstring* error);  // solo el plan B
 std::optional<ReleaseInfo> fetchLatestRelease(std::wstring* error);
 bool isNewer(const std::wstring& remote, const std::wstring& local);
 
