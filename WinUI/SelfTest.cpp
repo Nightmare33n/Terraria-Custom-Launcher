@@ -42,7 +42,8 @@ void selfTestFail(int line, const char* expr, const std::wstring& detail) {
 fs::path selfTestTempDir(const std::wstring& name) {
     wchar_t tmp[MAX_PATH];
     GetTempPathW(MAX_PATH, tmp);
-    fs::path dir = fs::path(tmp) / L"GestorServidorTerraria" / L"selftest" / name;
+    // Por proceso: varias copias del proyecto pueden correr pruebas a la vez sin pisarse.
+    fs::path dir = fs::path(tmp) / L"GestorServidorTerraria" / L"selftest" / std::to_wstring(GetCurrentProcessId()) / name;
     std::error_code ec;
     fs::remove_all(dir, ec);
     fs::create_directories(dir, ec);
