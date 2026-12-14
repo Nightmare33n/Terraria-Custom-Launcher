@@ -437,6 +437,17 @@ struct MainWindow {
         Grid::SetRow(nav, 2);
         outer.Children().Append(nav);
 
+        // Ctrl+, abre Ajustes desde cualquier pagina (en la raiz: se vuelve a poner en cada reconstruccion).
+        Input::KeyboardAccelerator toSettings;
+        toSettings.Key((winrt::Windows::System::VirtualKey)188);  // VK_OEM_COMMA
+        toSettings.Modifiers(winrt::Windows::System::VirtualKeyModifiers::Control);
+        toSettings.Invoked([this](Input::KeyboardAccelerator const&, Input::KeyboardAcceleratorInvokedEventArgs const& a) {
+            a.Handled(true);
+            if (nav) nav.SelectedItem(nav.FooterMenuItems().GetAt(0));
+        });
+        outer.KeyboardAccelerators().Append(toSettings);
+        outer.KeyboardAcceleratorPlacementMode(Input::KeyboardAcceleratorPlacementMode::Hidden);
+
         applyTheme(cfg.theme, outer);
         window.Content(outer);
         window.SetTitleBar(titleBar);
