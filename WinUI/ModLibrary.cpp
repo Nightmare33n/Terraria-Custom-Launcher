@@ -59,6 +59,7 @@ ProfileUpdateResult applyWorkshopUpdates(const ModProfile& p, const std::vector<
             res.failed.push_back(item.name);
             continue;
         }
+        res.confirmed[item.id] = {info->name, info->version};  // el archivo bajado si es ese mod
         if (compareVersions(info->version, item.version) <= 0) {
             res.upToDate.push_back(item.name);
             continue;

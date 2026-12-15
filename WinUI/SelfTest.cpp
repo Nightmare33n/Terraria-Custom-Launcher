@@ -2127,6 +2127,10 @@ TEST(mods_update_apply) {
     CHECK(readTmodHeader(mods / L"D.tmod")->version == L"1.5", L"D actualizado");
     auto on = readEnabledJson(mods / L"enabled.json");
     CHECK(on.size() == 1 && on[0] == L"A", L"D sigue desactivado y A activado");
+    // Los ids confirmados (el archivo bajado es ese mod) se pueden recordar; C no se pudo bajar.
+    CHECK(r.confirmed.size() == 3 && r.confirmed.count(L"1") && r.confirmed.at(L"4").name == L"D" &&
+              r.confirmed.at(L"4").version == L"1.5",
+          std::to_wstring(r.confirmed.size()));
 }
 
 // ---------------------------------------------------------------- Memoria (RAM de tModLoader)
@@ -2212,4 +2216,41 @@ TEST(mem_env_reaches_child) {
     CloseHandle(pi.hProcess);
     std::string got = readFile(out);
     CHECK(got.rfind("[0x180000000][1]", 0) == 0, std::wstring(got.begin(), got.end()));
+}
+
+TEST(mods_workshop_match_by_name) {
+    CHECK(splitCamelCase(L"ParticleLibrary") == L"Particle Library", splitCamelCase(L"ParticleLibrary"));
+    CHECK(splitCamelCase(L"CalValEX") == L"Cal Val EX", splitCamelCase(L"CalValEX"));
+    CHECK(normalizeModTitle(L"Summoners' Association") == L"summonersassociation", normalizeModTitle(L"Summoners' Association"));
+    auto it = [](const wchar_t* id, const wchar_t* t) { WorkshopItem w; w.id = id; w.title = t; return w; };
+    std::vector<WorkshopItem> r = {it(L"3398127341", L"Bloodshed+ || Better Blood Particles"),
+                                   it(L"2760520795", L"Particle Library"), it(L"3267766916", L"Flame Particle Lag Fix")};
+    auto a = pickWorkshopMatch(r, L"Particle Library", L"ParticleLibrary");
+    CHECK(a && *a == L"2760520795", a ? *a : L"(nada)");
+    std::vector<WorkshopItem> s = {it(L"2818817085", L"Better Respawn"), it(L"2562997415", L"Shorter Respawn Time")};
+    auto b = pickWorkshopMatch(s, L"Shorter Respawn", L"ShorterRespawn");  // el titulo empieza igual
+    CHECK(b && *b == L"2562997415", b ? *b : L"(nada)");
+    std::vector<WorkshopItem> t = {it(L"1", L"Calamity Overhaul"), it(L"2", L"Pets Overhaul")};
+    CHECK(!pickWorkshopMatch(t, L"Rain Overhaul", L"RainOverhaul").has_value(), L"sin parecido: nada");
+    std::vector<WorkshopItem> u = {it(L"9", L"Summoners' Association Sentries Addon"), it(L"2561619075", L"Summoners' Association")};
+    auto c = pickWorkshopMatch(u, L"Summoners' Association", L"SummonersAssociation");
+    CHECK(c && *c == L"2561619075", c ? *c : L"(nada)");  // exacto gana a "empieza igual"
+}
+
+// Solo lectura: busca en el Workshop real tres mods sueltos por su nombre.
+TEST(mods_workshop_match_live) {
+    struct Case { const wchar_t* display; const wchar_t* internal; const wchar_t* id; };
+    for (auto c : {Case{L"Particle Library", L"ParticleLibrary", L"2760520795"},
+                   Case{L"Pets Overhaul", L"PetsOverhaul", L"2982195397"},
+                   Case{L"Summoners' Association", L"SummonersAssociation", L"2561619075"}}) {
+        WorkshopQuery q;
+        q.text = c.display;
+        q.sort = L"relevance";
+        std::wstring err;
+        auto r = fetchWorkshopSearch(q, &err);
+        CHECK(r.has_value(), std::wstring(c.display) + L": " + err);
+        if (!r) continue;
+        auto id = pickWorkshopMatch(*r, c.display, c.internal);
+        CHECK(id && *id == c.id, std::wstring(c.display) + L" -> " + (id ? *id : L"(nada)"));
+    }
 }

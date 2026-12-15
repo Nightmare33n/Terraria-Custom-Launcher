@@ -1,6 +1,10 @@
 #include "corepch.h"
 #include "Workshop.h"
 
+#include <cwctype>
+
+#include <algorithm>
+
 #include <winhttp.h>
 
 #include <set>
@@ -192,6 +196,40 @@ std::wstring workshopBrowsePath(const std::wstring& query) {
     std::wstring t = trimSpaces(query);
     if (t.empty()) return base + L"&browsesort=trend&section=readytouseitems";
     return base + L"&searchtext=" + urlEncode(t) + L"&browsesort=textsearch&section=readytouseitems";
+}
+
+std::wstring splitCamelCase(const std::wstring& name) {
+    std::wstring out;
+    for (size_t i = 0; i < name.size(); i++) {
+        wchar_t c = name[i];
+        if (i > 0 && iswupper(c) && iswlower(name[i - 1])) out.push_back(L' ');
+        out.push_back(c);
+    }
+    return out;
+}
+
+std::wstring normalizeModTitle(const std::wstring& title) {
+    std::wstring out;
+    for (wchar_t c : title)
+        if (iswalnum(c)) out.push_back((wchar_t)towlower(c));
+    return out;
+}
+
+std::optional<std::wstring> pickWorkshopMatch(const std::vector<WorkshopItem>& results, const std::wstring& displayName,
+                                              const std::wstring& internalName) {
+    std::vector<std::wstring> wanted;
+    for (auto& n : {normalizeModTitle(displayName), normalizeModTitle(internalName)})
+        if (!n.empty() && std::find(wanted.begin(), wanted.end(), n) == wanted.end()) wanted.push_back(n);
+    // 1) titulo identico; 2) el titulo empieza con el nombre ("Shorter Respawn" -> "Shorter Respawn Time").
+    for (auto& r : results)
+        for (auto& w : wanted)
+            if (normalizeModTitle(r.title) == w) return r.id;
+    for (auto& r : results) {
+        std::wstring t = normalizeModTitle(r.title);
+        for (auto& w : wanted)
+            if (w.size() >= 5 && t.size() > w.size() && t.compare(0, w.size(), w) == 0) return r.id;
+    }
+    return std::nullopt;
 }
 
 std::wstring workshopBrowsePath(const WorkshopQuery& q) {

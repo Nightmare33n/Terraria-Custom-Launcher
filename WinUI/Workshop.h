@@ -32,6 +32,16 @@ struct WorkshopQuery {
 };
 std::wstring workshopBrowsePath(const WorkshopQuery& q);
 
+// Buscar un mod suelto en el Workshop por su nombre (para mods sin id conocido).
+// "ParticleLibrary" -> "Particle Library"
+std::wstring splitCamelCase(const std::wstring& name);
+// minusculas y solo letras/numeros: "Summoners' Association" -> "summonersassociation"
+std::wstring normalizeModTitle(const std::wstring& title);
+// El resultado cuyo titulo coincide con el nombre visible o el interno (exacto, o empieza igual).
+// nullopt si ninguno se parece: mejor no actualizar que bajar otro mod.
+std::optional<std::wstring> pickWorkshopMatch(const std::vector<WorkshopItem>& results, const std::wstring& displayName,
+                                              const std::wstring& internalName);
+
 // GET a steamcommunity.com (User-Agent generico, sin datos del usuario). nullopt + error si fallo.
 std::optional<std::vector<WorkshopItem>> fetchWorkshopSearch(const std::wstring& query, std::wstring* error);
 std::optional<std::vector<WorkshopItem>> fetchWorkshopSearch(const WorkshopQuery& q, std::wstring* error);

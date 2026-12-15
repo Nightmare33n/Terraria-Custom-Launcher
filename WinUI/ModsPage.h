@@ -811,6 +811,19 @@ struct ModsPage {
                 for (auto& [id, e] : workshopCacheFromFolder(steamCmdDir() / L"steamapps" / L"workshop" / L"content" / L"1281930", v))
                     nameToId.emplace(e.name, id);
                 for (auto& [id, e] : loadWorkshopCache(workshopCachePath())) nameToId.emplace(e.name, id);
+                // Sueltos sin id conocido: se buscan por nombre en el Workshop. Si el titulo no se parece, se
+                // dejan; y antes de instalar se compara el nombre interno del archivo bajado.
+                int looked = 0;
+                for (auto& m : list) {
+                    if (m.source != ModSource::Local || !m.workshopId.empty() || nameToId.count(m.name) || looked >= 40) continue;
+                    looked++;
+                    WorkshopQuery q;
+                    q.text = m.displayName.empty() || m.displayName == m.name ? splitCamelCase(m.name) : m.displayName;
+                    q.sort = L"relevance";
+                    std::wstring err;
+                    if (auto found = fetchWorkshopSearch(q, &err))
+                        if (auto id = pickWorkshopMatch(*found, m.displayName, m.name)) nameToId.emplace(m.name, *id);
+                }
                 auto plan = planProfileUpdate(list, nameToId);
                 if (plan.empty()) {
                     ui([this] {
@@ -820,7 +833,14 @@ struct ModsPage {
                     return;
                 }
                 auto r = updateProfileFromWorkshop(prof, plan, v, cb);
+                // Recordar los ids confirmados para la proxima vez.
+                if (!r.confirmed.empty()) {
+                    auto cache = loadWorkshopCache(workshopCachePath());
+                    for (auto& [id, e] : r.confirmed) cache[id] = e;
+                    saveWorkshopCache(workshopCachePath(), cache);
+                }
                 ui([this, r] {
+                    for (auto& [id, e] : r.confirmed) knownIds[id] = e;
                     setBusy(false);
                     std::wstring msg = trf("mods.updateallresult", {std::to_wstring(r.updated.size()),
                                                                     std::to_wstring(r.upToDate.size()),

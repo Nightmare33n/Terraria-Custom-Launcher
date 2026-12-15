@@ -74,6 +74,11 @@ fs::path modsBackupDir(const ModProfile& p);
 // Se niega si tModLoader esta usando el perfil.
 std::optional<ModInstallResult> installTmodIntoProfile(const fs::path& tmod, const ModProfile& p, std::wstring* error);
 
+struct WorkshopCacheEntry {
+    std::wstring name;
+    std::wstring version;
+};
+
 // ---------------------------------------------------------------- actualizar todo
 
 // Un mod suelto del perfil que se puede actualizar desde el Workshop.
@@ -90,6 +95,7 @@ struct ProfileUpdateResult {
     std::vector<std::wstring> updated;   // "Nombre 1.0 -> 1.1"
     std::vector<std::wstring> upToDate;  // ya tenian la ultima
     std::vector<std::wstring> failed;    // no se pudo bajar o instalar
+    std::map<std::wstring, WorkshopCacheEntry> confirmed;  // id -> mod que de verdad es (para recordarlo)
 };
 // Instala lo bajado (id -> carpeta del item) que sea mas nuevo que lo instalado.
 ProfileUpdateResult applyWorkshopUpdates(const ModProfile& p, const std::vector<ProfileUpdateItem>& plan,
@@ -100,10 +106,6 @@ ProfileUpdateResult updateProfileFromWorkshop(const ModProfile& p, const std::ve
                                               const std::wstring& tmlVersion, Progress progress);
 
 // Cache de "id del Workshop -> nombre interno / version" de lo ya bajado.
-struct WorkshopCacheEntry {
-    std::wstring name;
-    std::wstring version;
-};
 using WorkshopCache = std::map<std::wstring, WorkshopCacheEntry>;
 fs::path workshopCachePath();  // %LOCALAPPDATA%\TerrariaCustomLauncher\cache\workshop.json
 fs::path modIconCacheDir();    // %LOCALAPPDATA%\TerrariaCustomLauncher\cache\icons
