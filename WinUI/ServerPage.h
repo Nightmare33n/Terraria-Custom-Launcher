@@ -440,7 +440,8 @@ struct ServerPage {
                                    : cfg.connection == L"steam-private" ? tr("srv.howprivate")
                                    : dns ? trf("srv.howdns", {*dns + L".duckdns.org", std::to_wstring(cfg.port)})
                                          : tr("srv.howip") + where + L".  ";
-                status.Message(server.world().stem().wstring() + L"  -  " + how + tr("srv.youip") + where + L".");
+                status.Message(server.world().stem().wstring() + L"  -  " + how + tr("srv.youip") + where + L"." +
+                               (cfg.connection != L"ip" ? L"  " + tr("srv.playhint") : L""));
                 break;
             }
             case State::Stopping:

@@ -365,7 +365,7 @@ static const StringDef kStrings[] = {
     {"cli.worldsof", L"Mundos: {0}", L"Worlds: {0}", L"ワールド: {0}"},
     {"cli.noworlds", L"Todavía no hay mundos.", L"No worlds yet.", L"ワールドはまだありません。"},
     {"cli.worldsshared", L"El servidor de este perfil usa estos mismos mundos (no son copias).", L"This profile's server uses these same worlds (they are not copies).", L"このプロファイルのサーバーも同じワールドを使います (コピーではありません)。"},
-    {"cli.mainopening", L"Abriendo tModLoader desde Steam con tus mods normales.", L"Opening tModLoader from Steam with your normal mods.", L"通常のModでSteamからtModLoaderを起動しています。"},
+    {"cli.mainopening", L"Abriendo tu tModLoader con tus mods normales (funciona aunque el servidor esté encendido).", L"Opening your tModLoader with your normal mods (works even while the server is running).", L"通常のModでtModLoaderを起動しています (サーバー起動中でも使えます)。"},
     {"cli.nosteam", L"No se pudo abrir Steam.", L"Could not open Steam.", L"Steamを開けませんでした。"},
     {"inst.srvcreate.title", L"Crear el servidor de {0}", L"Create the server for {0}", L"{0} のサーバーを作成"},
     {"inst.srvcreate.msg", L"El servidor tendrá sus propios mods y configuraciones (carpeta Servidor de la instancia). Los mundos se comparten con el cliente de esta instancia: no se copian.", L"The server will have its own mods and settings (the instance's Servidor folder). Worlds are shared with this instance's client: they are not copied.", L"サーバーは専用のModと設定を持ちます (インスタンスのServidorフォルダー)。ワールドはこのインスタンスのクライアントと共有され、コピーされません。"},
@@ -492,4 +492,5 @@ static const StringDef kStrings[] = {
     {"mem.mode.saving", L"Ahorro (menos RAM)", L"Saving (less RAM)", L"節約 (RAM少なめ)"},
     {"mem.nextstart", L"Los cambios de memoria se aplican la próxima vez que inicies el servidor.", L"Memory changes apply the next time you start the server.", L"メモリの変更は次にサーバーを起動したときに適用されます。"},
     {"mem.oomhint", L"El servidor se quedó sin memoria. Sube el límite de RAM (o ponlo en \"Sin límite\") en la configuración del servidor.", L"The server ran out of memory. Raise the RAM limit (or set it to \"No limit\") in the server settings.", L"サーバーのメモリが不足しました。サーバー設定でRAMの上限を上げる (または「上限なし」にする) してください。"},
+    {"srv.playhint", L"Para jugar tú: Instancias → Mi tModLoader → Jugar. No uses el botón de Steam: con el servidor encendido dice \"Detener\" y cierra el juego.", L"To play yourself: Instances → My tModLoader → Play. Do not use the Steam button: while the server runs it says \"Stop\" and closes the game.", L"自分で遊ぶには: インスタンス → My tModLoader → プレイ。Steamのボタンは使わないでください。サーバー起動中は「停止」になり、ゲームを終了します。"},
 };

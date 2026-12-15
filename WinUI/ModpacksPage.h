@@ -629,12 +629,13 @@ struct ModpacksPage {
 
     // ------------------------------------------------------------ cliente: jugar Principal / personajes / mundos
 
-    // Principal: el tModLoader de siempre, desde Steam (con sus mods del Workshop).
+    // Principal: el tModLoader de siempre (Mods + Workshop), abierto directo. Desde el boton de Steam no se
+    // puede con el servidor en modo lobby encendido: Steam cree que tModLoader ya esta abierto.
     void playMain() {
         if (busy) return;
-        auto r = (INT_PTR)ShellExecuteW(nullptr, L"open", L"steam://rungameid/1281930", nullptr, nullptr, SW_SHOWNORMAL);
-        if (r > 32) showStatus(InfoBarSeverity::Success, tr("mp.opening"), tr("cli.mainopening"));
-        else showStatus(InfoBarSeverity::Error, tr("mp.playfail"), tr("cli.nosteam"));
+        std::wstring err;
+        if (launchMainClient(loadConfig(), &err)) showStatus(InfoBarSeverity::Success, tr("mp.opening"), tr("cli.mainopening"));
+        else showStatus(InfoBarSeverity::Error, tr("mp.playfail"), err);
     }
 
     fire_and_forget showPlayers(std::optional<Instance> inst) {

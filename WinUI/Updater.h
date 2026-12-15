@@ -9,7 +9,7 @@
 
 namespace fs = std::filesystem;
 
-constexpr const wchar_t* kAppVersion = L"1.1.4";
+constexpr const wchar_t* kAppVersion = L"1.1.5";
 constexpr const wchar_t* kRepo = L"Nightmare33n/Terraria-Custom-Launcher";
 
 struct ReleaseInfo {

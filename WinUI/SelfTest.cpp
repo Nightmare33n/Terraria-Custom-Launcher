@@ -2254,3 +2254,10 @@ TEST(mods_workshop_match_live) {
         CHECK(id && *id == c.id, std::wstring(c.display) + L" -> " + (id ? *id : L"(nada)"));
     }
 }
+
+TEST(launch_main_client_cmdline) {
+    Config c;
+    c.tmlPath = L"D:\\Juegos\\tModLoader";
+    CHECK(mainClientCommandLine(c) == L"\"D:\\Juegos\\tModLoader\\dotnet\\dotnet.exe\" tModLoader.dll",
+          mainClientCommandLine(c));
+}
