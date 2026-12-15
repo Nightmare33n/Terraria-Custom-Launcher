@@ -9,6 +9,12 @@ std::wstring clientCommandLine(const Config& cfg, const Instance& inst) {
            L"\" -steamworkshopfolder none";
 }
 
+STARTUPINFOW clientStartupInfo() {
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);  // la consola de dotnet ya no se ve por CREATE_NO_WINDOW
+    return si;
+}
+
 std::wstring mainClientCommandLine(const Config& cfg) {
     fs::path dotnet = fs::path(cfg.tmlPath) / L"dotnet" / L"dotnet.exe";
     return L"\"" + dotnet.wstring() + L"\" tModLoader.dll";
@@ -23,10 +29,7 @@ bool launchMainClient(const Config& cfg, std::wstring* error) {
     std::wstring cmd = mainClientCommandLine(cfg);
     std::vector<wchar_t> buf(cmd.begin(), cmd.end());
     buf.push_back(L'\0');
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESHOWWINDOW;
-    si.wShowWindow = SW_HIDE;
+    STARTUPINFOW si = clientStartupInfo();
     PROCESS_INFORMATION pi{};
     auto vars = memoryEnvVars(loadMemorySettings(std::nullopt));  // la memoria de "Mi tModLoader" tambien aplica
     std::wstring envBlock = vars.empty() ? std::wstring() : makeEnvironmentBlock(currentEnvironment(), vars);
@@ -50,10 +53,7 @@ bool launchClient(const Config& cfg, const Instance& inst, std::wstring* error) 
     std::wstring cmd = clientCommandLine(cfg, inst);
     std::vector<wchar_t> buf(cmd.begin(), cmd.end());
     buf.push_back(L'\0');
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESHOWWINDOW;
-    si.wShowWindow = SW_HIDE;  // la consola de dotnet; la ventana del juego se abre aparte
+    STARTUPINFOW si = clientStartupInfo();
     PROCESS_INFORMATION pi{};
     auto vars = memoryEnvVars(loadMemorySettings(inst.dir));
     std::wstring envBlock = vars.empty() ? std::wstring() : makeEnvironmentBlock(currentEnvironment(), vars);

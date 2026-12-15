@@ -2261,3 +2261,9 @@ TEST(launch_main_client_cmdline) {
     CHECK(mainClientCommandLine(c) == L"\"D:\\Juegos\\tModLoader\\dotnet\\dotnet.exe\" tModLoader.dll",
           mainClientCommandLine(c));
 }
+
+TEST(launch_client_window_visible) {
+    STARTUPINFOW si = clientStartupInfo();
+    CHECK(si.cb == sizeof(si), L"cb");
+    CHECK(!(si.dwFlags & STARTF_USESHOWWINDOW), L"no debe forzar el modo de la primera ventana (ocultaba el juego)");
+}
