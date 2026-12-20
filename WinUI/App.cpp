@@ -326,6 +326,9 @@ struct MainWindow {
             a.Cancel(true);
             confirmExit();
         });
+        // La ventana se cerro de verdad: si algo deja el proceso colgado, termina solo en 5 s
+        // (una copia sin ventana bloquearia sus archivos y las actualizaciones).
+        window.Closed([](auto&&, auto&&) { startExitWatchdog(5000); });
         window.ExtendsContentIntoTitleBar(true);
         auto atb = window.AppWindow().TitleBar();
         atb.PreferredHeightOption(Windowing::TitleBarHeightOption::Tall);

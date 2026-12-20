@@ -74,6 +74,8 @@ bool addFirewallRule(const fs::path& program, int port);
 
 // Modo ayudante: este mismo exe con --enviar / --preparar teclea en la consola del servidor.
 bool isHelperInvocation(int argc, wchar_t** argv);
+// Al cerrar la ventana: si el proceso no termina en "ms", se termina solo (evita copias colgadas sin ventana).
+void startExitWatchdog(unsigned long ms);
 int helperMain(int argc, wchar_t** argv);
 
 struct ServerOptions {

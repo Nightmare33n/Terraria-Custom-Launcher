@@ -1051,6 +1051,66 @@ TEST(update_apply_script_temp) {
     CHECK(slurp(app / L"servidor-personal.txt") == "no tocar", L"borro o cambio un archivo que no venia en la actualizacion");
 }
 
+TEST(update_apply_kills_leftover_app) {
+    // Una copia vieja de la app colgada (sin ventana) bloquea su exe: el actualizador debe cerrarla y copiar igual.
+    fs::path base = selfTestTempDir(L"update-leftover");
+    fs::path app = base / L"App";
+    fs::create_directories(app);
+    wchar_t sys[MAX_PATH];
+    GetSystemDirectoryW(sys, MAX_PATH);
+    fs::copy_file(fs::path(sys) / L"ping.exe", app / L"TerrariaCustomLauncher.exe", fs::copy_options::overwrite_existing);
+    fs::path staging = base / L"update-1" / L"staging";
+    fs::create_directories(staging);
+    std::ofstream(staging / L"TerrariaCustomLauncher.exe", std::ios::binary) << "exe nuevo";
+    std::wstring zc = L"\"" + (app / L"TerrariaCustomLauncher.exe").wstring() + L"\" -n 300 127.0.0.1";
+    std::vector<wchar_t> zb(zc.begin(), zc.end());
+    zb.push_back(0);
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION zombie{};
+    CHECK(CreateProcessW(nullptr, zb.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &zombie),
+          L"no se pudo lanzar la copia colgada");
+    PROCESS_INFORMATION dead{};
+    wchar_t cmd[] = L"cmd.exe /c exit";
+    CreateProcessW(nullptr, cmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &dead);
+    WaitForSingleObject(dead.hProcess, 10000);
+    fs::path script = writeApplyScript(staging, app, dead.dwProcessId, L"");
+    CloseHandle(dead.hThread);
+    CloseHandle(dead.hProcess);
+    CHECK(launchApplyScript(script), L"no se lanzo el script");
+    for (int i = 0; i < 90 && slurp(app / L"TerrariaCustomLauncher.exe") != "exe nuevo"; i++) Sleep(500);
+    bool zombieGone = WaitForSingleObject(zombie.hProcess, 5000) == WAIT_OBJECT_0;
+    if (!zombieGone) TerminateProcess(zombie.hProcess, 0);
+    CloseHandle(zombie.hThread);
+    CloseHandle(zombie.hProcess);
+    CHECK(zombieGone, L"no cerro la copia colgada de la app");
+    CHECK(slurp(app / L"TerrariaCustomLauncher.exe") == "exe nuevo", L"no reemplazo el exe bloqueado");
+    fs::path log = script;
+    log.replace_extension(L".log");
+    for (int i = 0; i < 20 && slurp(log).find("copiado: True") == std::string::npos; i++) Sleep(250);
+    CHECK(slurp(log).find("copiado: True") != std::string::npos, L"el actualizador no dejo registro: " + log.wstring());
+    CHECK(!fs::exists(staging), L"no limpio la carpeta descargada");
+}
+
+TEST(exit_watchdog_ends_hung_process) {
+    // Si la app se cuelga al cerrarse, el vigilante la termina sola: no queda "zombi" bloqueando archivos.
+    wchar_t exe[MAX_PATH];
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring c = L"\"" + std::wstring(exe) + L"\" --vigilante-salida 1500 -";
+    std::vector<wchar_t> b(c.begin(), c.end());
+    b.push_back(0);
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    CHECK(CreateProcessW(nullptr, b.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi),
+          L"no se pudo lanzar");
+    bool ended = WaitForSingleObject(pi.hProcess, 8000) == WAIT_OBJECT_0;
+    if (!ended) TerminateProcess(pi.hProcess, 9);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    CHECK(ended, L"el proceso colgado no termino solo");
+}
+
 // ---------------------------------------------------------------- Launcher v1 / Task 6: XNB
 
 TEST(xnb_textures) {

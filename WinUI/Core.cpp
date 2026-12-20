@@ -374,7 +374,14 @@ static std::wstring fromHex(const std::wstring& h) {
 
 bool isHelperInvocation(int argc, wchar_t** argv) {
     return argc >= 4 && (std::wstring(argv[1]) == L"--enviar" || std::wstring(argv[1]) == L"--preparar" ||
-                         std::wstring(argv[1]) == L"--espejo");
+                         std::wstring(argv[1]) == L"--espejo" || std::wstring(argv[1]) == L"--vigilante-salida");
+}
+
+void startExitWatchdog(unsigned long ms) {
+    std::thread([ms] {
+        Sleep(ms);
+        TerminateProcess(GetCurrentProcess(), 0);
+    }).detach();
 }
 
 // Espejo: engancharse a la consola del servidor y mandar por stdout (UTF-8) cada linea nueva que aparezca.
@@ -446,6 +453,11 @@ int helperMain(int, wchar_t** argv) {
     std::wstring mode = argv[1];
     DWORD pid = (DWORD)std::wcstoul(argv[2], nullptr, 10);
     if (mode == L"--espejo") return mirrorMain(pid);
+    if (mode == L"--vigilante-salida") {  // prueba del vigilante: simula una app colgada al cerrar
+        startExitWatchdog(pid);
+        Sleep(INFINITE);
+        return 0;
+    }
     std::wstring text = std::wstring(argv[3]) == L"-" ? L"" : fromHex(argv[3]);
 
     FreeConsole();

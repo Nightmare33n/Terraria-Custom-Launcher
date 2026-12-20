@@ -209,18 +209,33 @@ fs::path writeApplyScript(const fs::path& staging, const fs::path& appDir, unsig
     fs::path dir = updateTempRoot();
     fs::create_directories(dir, ec);
     fs::path script = dir / (L"aplicar-" + std::to_wstring(GetTickCount64()) + L".ps1");
+    fs::path logFile = script;
+    logFile.replace_extension(L".log");
     std::wstring body =
         L"$staging = " + psQuote(staging) + L"\r\n"
         L"$app = " + psQuote(appDir) + L"\r\n"
         L"$relaunch = " + psQuote(relaunch) + L"\r\n"
-        L"try { Wait-Process -Id " + std::to_wstring(pid) + L" -Timeout 120 -ErrorAction SilentlyContinue } catch {}\r\n"
+        L"$log = " + psQuote(logFile) + L"\r\n"
+        L"function L($m) { try { Add-Content -LiteralPath $log -Value ((Get-Date -Format s) + ' ' + $m) } catch {} }\r\n"
+        L"L 'inicio'\r\n"
+        L"try { Wait-Process -Id " + std::to_wstring(pid) + L" -Timeout 30 -ErrorAction SilentlyContinue } catch {}\r\n"
         // Solo escribe en la carpeta de la app (debe contener su exe).
         L"if (-not (Test-Path -LiteralPath (Join-Path $app 'TerrariaCustomLauncher.exe')) -and "
-        L"-not (Test-Path -LiteralPath (Join-Path $app 'GestorServidorTerraria.exe'))) { exit 2 }\r\n"
+        L"-not (Test-Path -LiteralPath (Join-Path $app 'GestorServidorTerraria.exe'))) { L 'no es la carpeta de la app'; exit 2 }\r\n"
+        // Copias de la app que sigan vivas (colgadas sin ventana) bloquean sus archivos: se cierran.
+        // Solo procesos cuyo exe esta dentro de la carpeta de la app.
+        L"$appFull = [IO.Path]::GetFullPath($app).TrimEnd('\\') + '\\'\r\n"
+        L"Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($appFull, [StringComparison]::OrdinalIgnoreCase) } | "
+        L"ForEach-Object { L ('cerrando copia vieja ' + $_.Id); try { Stop-Process -Id $_.Id -Force -ErrorAction Stop; $_.WaitForExit(10000) | Out-Null } catch { L $_.Exception.Message } }\r\n"
+        L"$ok = $false\r\n"
         L"for ($i = 0; $i -lt 40; $i++) {\r\n"
-        L"  try { Copy-Item -Path (Join-Path $staging '*') -Destination $app -Recurse -Force -ErrorAction Stop; break }\r\n"
-        L"  catch { Start-Sleep -Milliseconds 500 }\r\n"
+        L"  try { Copy-Item -Path (Join-Path $staging '*') -Destination $app -Recurse -Force -ErrorAction Stop; $ok = $true; break }\r\n"
+        L"  catch { if ($i -eq 0 -or $i -eq 39) { L $_.Exception.Message }; Start-Sleep -Milliseconds 500 }\r\n"
         L"}\r\n"
+        L"L ('copiado: ' + $ok)\r\n"
+        // Limpieza: solo la carpeta descargada (update-<numero>\\staging), nunca otra cosa.
+        L"if ($ok) { $dl = Split-Path -Parent $staging; if ((Split-Path -Leaf $staging) -eq 'staging' -and (Split-Path -Leaf $dl) -match '^update-[0-9]+$') "
+        L"{ Remove-Item -LiteralPath $dl -Recurse -Force -ErrorAction SilentlyContinue } }\r\n"
         L"if ($relaunch -ne '') { Start-Process -FilePath $relaunch }\r\n";
     std::string u = "\xEF\xBB\xBF" + winrt::to_string(body);  // con BOM: PowerShell 5 lee bien rutas con acentos
     std::ofstream out(script, std::ios::binary | std::ios::trunc);
